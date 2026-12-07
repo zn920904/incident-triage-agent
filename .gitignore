@@ -1,0 +1,18 @@
+# Dependencies and build output
+node_modules/
+dist/
+build/
+
+# Secrets — never commit
+.env
+.env.*
+!.env.example
+
+# Generated data and local state
+data/generated/
+data/sent-emails.jsonl
+esdata/
+
+# Logs and OS files
+*.log
+.DS_Store

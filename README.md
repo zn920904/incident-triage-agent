@@ -1,0 +1,153 @@
+# Incident Triage Agent
+
+An AI-powered B2B technical support and incident triage agent built on the **Model Context Protocol (MCP)**. Claude uses four MCP servers to investigate API and webhook failures, such as `502 Bad Gateway` and TLS/SSL handshake errors. The agent:
+
+- searches logs across two backends
+- decides whether the failure is a **client-side error** or a **platform regression**
+- finds the matching runbook
+- files an SLA-prioritized Jira bug
+- drafts a customer reply that is only sent after a human approves it
+
+> **Status:** in progress, built alongside the MCP Bootcamp ([mcp-tutorial](https://github.com/zn920904/mcp-tutorial)). The structure below is the target design and is updated as each part lands.
+
+---
+
+## Why
+
+L1/L2 support engineers spend most of an incident switching between log search, the bug tracker, internal runbooks and email. This project puts those systems behind MCP so one conversation can carry an incident from "customer says webhooks are failing" to "bug filed, customer reply drafted".
+
+---
+
+## Architecture
+
+```mermaid
+flowchart TB
+    Eng["Support engineer"] --> Host["MCP Host: Claude Desktop / custom client"]
+    Host <-->|"MCP (stdio → Streamable HTTP)"| Log["Log-MCP"]
+    Host <-->|MCP| Jira["Jira-MCP"]
+    Host <-->|MCP| Docs["Docs-MCP"]
+    Host <-->|MCP| Email["Email-MCP"]
+
+    Log --> Router{"Source router"}
+    Router --> ELK[("Elasticsearch<br/>local Docker")]
+    Router --> OCI[("OCI Logging (LQL)<br/>mock adapter")]
+    Jira --> JiraCloud[("Jira Cloud<br/>free plan, REST API")]
+    Docs --> Runbooks[("Runbooks<br/>Markdown")]
+    Email --> Outbox[("Mock outbox<br/>sent-emails.jsonl")]
+```
+
+### Triage workflow
+
+1. **Scope**: identify the tenant and the failing endpoint.
+2. **Search logs**: pull recent errors from the configured log source (Log-MCP).
+3. **Correlate**: join L7 metrics (status code, latency, upstream) with stack traces for the same request.
+4. **Classify**: client error (bad cert, wrong URL, expired token) or platform regression (spike across tenants, upstream 5xx).
+5. **Runbook**: match the error signature to a runbook (Docs-MCP).
+6. **Escalate**: for platform regressions, create a Jira bug whose priority comes from the SLA policy (Jira-MCP).
+7. **Reply**: draft the customer email, a human approves it, then it is sent (Email-MCP).
+
+---
+
+## MCP servers
+
+Target: **14 tools, 6 resources.**
+
+| Server | Tools | Resources |
+|---|---|---|
+| **Log-MCP** | `search_logs`, `get_error_summary`, `correlate_request`, `classify_failure` | `logs://tenants/{tenantId}/recent-errors`, `logs://sources` |
+| **Jira-MCP** | `search_issues`, `get_issue`, `create_bug`, `add_comment` | `jira://issues/{key}`, `jira://sla-policy` |
+| **Docs-MCP** | `search_runbooks`, `get_runbook`, `match_error_signature` | `docs://runbooks/{id}` |
+| **Email-MCP** | `list_templates`, `draft_email`, `send_email` | `email://templates` |
+
+### Key design points
+
+- **Dual-source log routing**: one query interface with two adapters (Elasticsearch and OCI Logging LQL). The source is chosen per query or by `LOG_SOURCE`.
+- **Tenant isolation**: every log query must include a `tenant_id`, and adapters enforce the filter, so one tenant's logs never leak into another's results.
+- **PII masking**: emails, IPs, bearer tokens and API keys are scrubbed from log lines before they reach the model.
+- **SLA-based triage**: bug priority comes from tenant tier × impact (see `jira://sla-policy`).
+- **Human-in-the-loop email**: draft → confirm → send, with rate limiting to prevent unintended replies or escalations.
+- **Production hardening**: Streamable HTTP transport, API-key auth, Zod input validation, response caching, structured logging and unit tests.
+
+---
+
+## Data
+
+| Source | Real or simulated | Notes |
+|---|---|---|
+| Elasticsearch | **Real** (local Docker) | Seeded with synthetic multi-tenant API/webhook logs |
+| OCI Logging | **Mock adapter** | Implements the same interface; parses LQL-style queries over local data |
+| Jira | **Real** (Jira Cloud free plan) | Bugs are created through the REST API |
+| Runbooks | Written for this project | 502, 503/504, TLS handshake, cert expiry, webhook signature mismatch, rate limiting |
+| Email | **Simulated** | Written to `data/sent-emails.jsonl`; nothing is sent |
+
+All logs and tenants are synthetic. No real customer data is used.
+
+---
+
+## Evaluation
+
+A benchmark of simulated incidents (`eval/incidents/`). Each scenario has an expected classification and runbook. Measured:
+
+- classification accuracy (client vs. platform)
+- runbook match accuracy
+- time-to-triage per incident
+- PII leakage (masked fields must never appear in tool output)
+
+Results will be reported here once the benchmark runs.
+
+---
+
+## Project structure (target)
+
+```
+incident-triage-agent/
+├── servers/
+│   ├── log-mcp/
+│   │   └── src/
+│   │       ├── index.ts
+│   │       ├── tools/
+│   │       ├── resources/
+│   │       ├── adapters/        # elk.ts, oci-lql-mock.ts
+│   │       └── pii.ts           # masking rules
+│   ├── jira-mcp/
+│   ├── docs-mcp/
+│   └── email-mcp/
+├── data/
+│   ├── tenants.json
+│   └── runbooks/
+├── scripts/                     # generate-logs, seed-elk, seed-jira
+├── eval/
+│   └── incidents/               # benchmark scenarios + expected results
+├── docker-compose.yml           # Elasticsearch (+ Kibana)
+├── .env.example
+└── README.md
+```
+
+---
+
+## Tech stack
+
+TypeScript · Node.js · `@modelcontextprotocol/sdk` · Zod · Express · Elasticsearch · Jira Cloud REST API · Docker Compose · Claude
+
+---
+
+## Roadmap
+
+| Stage | Built with bootcamp lesson | Status |
+|---|---|---|
+| MCP fundamentals | 1–5 | ⬜ |
+| Jira-MCP | 6 (ticket server) | ⬜ |
+| Docs-MCP | 7 (knowledge base server) | ⬜ |
+| Log-MCP: PII masking, tenant isolation | 8 (CRM server, PII rules) | ⬜ |
+| Log-MCP: ELK + OCI mock routing, correlation | extension | ⬜ |
+| Email-MCP | 9 (email server) | ⬜ |
+| Triage workflow across all servers | 10 (orchestration) | ⬜ |
+| Streamable HTTP + API-key auth | 11 | ⬜ |
+| Caching, structured logging, tests | 12 | ⬜ |
+| Benchmark + results | 13 | ⬜ |
+
+---
+
+## Setup
+
+Setup instructions will be added as each server is built. Secrets go in `.env`, which is never committed. Use `.env.example` as a template.
