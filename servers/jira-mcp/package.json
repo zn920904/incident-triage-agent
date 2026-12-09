@@ -1,0 +1,26 @@
+{
+  "name": "jira-mcp",
+  "version": "1.0.0",
+  "description": "MCP server for Jira Cloud: search, read, create bugs (SLA-based priority) and comment. Mock mode without credentials.",
+  "scripts": {
+    "build": "tsc",
+    "start": "node --env-file-if-exists=.env dist/index.js",
+    "inspect": "npx @modelcontextprotocol/inspector node --env-file-if-exists=.env dist/index.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2"
+  },
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  }
+}
