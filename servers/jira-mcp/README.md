@@ -8,7 +8,8 @@ MCP server that lets Claude search, read, create and comment on Jira Cloud issue
 |---|---|---|
 | `search_issues` | tool | Free text plus filters (status, priority, label, type, unresolved only). Returns the JQL it ran. |
 | `get_issue` | tool | Description, environment, assignee and latest comments as plain text |
-| `create_bug` | tool | Creates a Bug. Priority is explicit, or derived from tenant tier × impact via the SLA policy. Refuses duplicates of open bugs with the same summary. |
+| `get_sla_targets` | tool | Priority and response/resolution targets for a tier and impact, plus impact definitions. Read-only, no Jira call. |
+| `create_bug` | tool | Creates a Bug. Priority is explicit, or derived from tenant tier × impact via the SLA policy; the result includes the applied SLA targets. Refuses duplicates of open bugs with the same summary. |
 | `add_comment` | tool | Adds a comment to an existing issue |
 | `jira://sla-policy` | resource | Priority and response/resolution targets by tier × impact |
 | `jira://issues/{key}` | resource template | One issue as JSON |
@@ -19,7 +20,9 @@ MCP server that lets Claude search, read, create and comment on Jira Cloud issue
 - **Mock mode.** With no credentials, an in-memory client with the same interface serves seed data, so the server can be demoed and tested offline.
 - **Safe errors.** HTTP 400/401/403/404/429/5xx and timeouts become short, actionable messages; details go to stderr. The API token is never logged or returned.
 - **Idempotent bug creation.** `create_bug` checks for an unresolved bug with the same summary first; `allowDuplicate` overrides.
-- **ADF conversion.** Jira REST v3 stores rich text as Atlassian Document Format; the server converts it to and from plain text.
+- **SLA policy as both a resource and a tool.** Resources are application-controlled: in Claude Desktop the user attaches them, the model cannot fetch them by itself. Tools are model-controlled. In testing, Claude could not quote response targets before creating a bug because the policy was only a resource. `jira://sla-policy` stays for users and inspectors; `get_sla_targets` lets the model check targets and classify impact before it writes anything.
+- **Tool annotations.** Read tools are marked `readOnlyHint`, write tools are not, so clients can treat them differently (e.g. ask for approval only on writes).
+- **ADF conversion.** Jira REST v3 stores rich text as Atlassian Document Format; the server converts it to and from plain text, keeping paragraphs (blank lines) and line breaks so text round-trips.
 
 ## Setup
 

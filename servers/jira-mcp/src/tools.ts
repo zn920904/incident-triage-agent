@@ -1,10 +1,10 @@
-// MCP tools: search_issues, get_issue, create_bug, add_comment.
+// MCP tools: search_issues, get_issue, get_sla_targets, create_bug, add_comment.
 // Inputs are validated with Zod; Jira failures become isError results with safe messages.
 
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { JiraError, PRIORITIES, type JiraClient, type Priority } from "./jira/types.js";
-import { IMPACTS, TIERS, priorityFor } from "./sla.js";
+import { IMPACTS, IMPACT_DEFINITIONS, SLA_POLICY, TIERS, priorityFor } from "./sla.js";
 
 const ok = (data: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] });
 const fail = (text: string) => ({ isError: true, content: [{ type: "text" as const, text }] });
@@ -35,6 +35,7 @@ export function registerTools(server: McpServer, jira: JiraClient, projectKey: s
     "search_issues",
     {
       description: `Search issues in Jira project ${projectKey}, newest first. Combine free text with optional filters. Use before create_bug to check whether the problem is already tracked.`,
+      annotations: { readOnlyHint: true, openWorldHint: true },
       inputSchema: {
         text: z.string().max(200).optional().describe("Free-text search over summary, description and comments, e.g. 'payment 500'"),
         status: z.string().max(40).optional().describe('Exact status name: "To Do", "In Progress", "In Review" or "Done"'),
@@ -57,9 +58,32 @@ export function registerTools(server: McpServer, jira: JiraClient, projectKey: s
     "get_issue",
     {
       description: "Get one Jira issue with its description, environment, assignee and the latest comments (plain text).",
+      annotations: { readOnlyHint: true, openWorldHint: true },
       inputSchema: { key: issueKey },
     },
     async ({ key }) => guarded(() => jira.getIssue(key))
+  );
+
+  // ── get_sla_targets ───────────────────────────────────────────
+  // Same data as the jira://sla-policy resource, exposed as a tool because resources are
+  // application-controlled: a client like Claude Desktop does not let the model read them on its own.
+  server.registerTool(
+    "get_sla_targets",
+    {
+      description:
+        "Look up the SLA policy: priority, first-response minutes and resolution hours for a tenant tier and impact. Read-only; does not call Jira. Use it to classify impact and quote response targets before create_bug. Omit a filter to list every matching rule.",
+      annotations: { readOnlyHint: true, openWorldHint: false },
+      inputSchema: {
+        tenantTier: z.enum(TIERS).optional().describe("Customer tier; omit to list all tiers"),
+        impact: z.enum(IMPACTS).optional().describe("outage | degraded | minor; omit to list all impacts"),
+      },
+    },
+    async ({ tenantTier, impact }) => {
+      const tiers = tenantTier ? [tenantTier] : [...TIERS];
+      const impacts = impact ? [impact] : [...IMPACTS];
+      const rules = tiers.flatMap((t) => impacts.map((i) => ({ tenantTier: t, impact: i, ...SLA_POLICY[t][i] })));
+      return ok({ rules, impactDefinitions: IMPACT_DEFINITIONS });
+    }
   );
 
   // ── create_bug ────────────────────────────────────────────────
@@ -67,14 +91,15 @@ export function registerTools(server: McpServer, jira: JiraClient, projectKey: s
     "create_bug",
     {
       description:
-        "Create a Bug in Jira. Priority comes from an explicit priority, or from the SLA policy (jira://sla-policy) when tenantTier and impact are given, otherwise Medium. Refuses to create a duplicate of an unresolved bug with the same summary unless allowDuplicate is true.",
+        "Create a Bug in Jira. Priority comes from an explicit priority, or from the SLA policy (see get_sla_targets) when tenantTier and impact are given, otherwise Medium. The result includes the applied SLA targets. Refuses to create a duplicate of an unresolved bug with the same summary unless allowDuplicate is true.",
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
       inputSchema: {
         summary: z.string().trim().min(5).max(255).describe("One-line summary, e.g. 'Webhook deliveries fail with 502 for tenant-a'"),
         description: z.string().trim().min(10).max(10_000).describe("What happened, impact, evidence (error codes, request IDs) and suspected cause"),
         environment: z.string().max(500).optional().describe("Where it happens, e.g. 'prod / tenant-a / us-east'"),
         priority: z.enum(PRIORITIES).optional().describe("Explicit priority; overrides the SLA policy"),
         tenantTier: z.enum(TIERS).optional().describe("Customer tier, used with impact to derive priority"),
-        impact: z.enum(IMPACTS).optional().describe("outage | degraded | minor (see jira://sla-policy)"),
+        impact: z.enum(IMPACTS).optional().describe("outage | degraded | minor (see get_sla_targets)"),
         labels: z.array(label).max(10).default([]).describe("Labels such as tenant-a, webhook, tls"),
         allowDuplicate: z.boolean().default(false).describe("Create even if an unresolved bug with the same summary exists"),
       },
@@ -104,6 +129,7 @@ export function registerTools(server: McpServer, jira: JiraClient, projectKey: s
     "add_comment",
     {
       description: "Add a comment to an existing Jira issue, e.g. new evidence, a customer update or a runbook link. Comments cannot be edited or deleted through this server.",
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
       inputSchema: {
         key: issueKey,
         body: z.string().trim().min(3).max(5_000).describe("Comment text; blank lines start new paragraphs"),

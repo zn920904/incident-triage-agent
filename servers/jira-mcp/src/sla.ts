@@ -1,5 +1,6 @@
 // SLA policy: bug priority comes from tenant tier x incident impact. Exposed as the
-// jira://sla-policy resource and used by create_bug when no explicit priority is given.
+// jira://sla-policy resource and the get_sla_targets tool, and used by create_bug when
+// no explicit priority is given.
 
 import type { Priority } from "./jira/types.js";
 
