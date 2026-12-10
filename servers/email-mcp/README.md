@@ -8,39 +8,43 @@ Delivery is simulated: sent emails are appended to `data/generated/sent-emails.j
 
 | Name | Kind | What it does |
 |---|---|---|
+| `list_contacts` | tool | Allowed recipients of one tenant (name, email, role) and its support tier |
 | `list_templates` | tool | Templates, when to use each, typed variables, and the values the server derives |
 | `draft_email` | tool | Validates the recipient and variables, renders the email, keeps it as a draft for 10 minutes. Sends nothing. |
-| `send_email` | tool | Sends a draft when `confirmSend` is `true`. Each draft can be sent once. `false` cancels. |
+| `send_email` | tool | Sends a draft when `confirmSend` is `true`. Each draft can be sent once. `false` sends nothing and points to `discard_draft`. |
+| `discard_draft` | tool | Drops a draft the user declined. Nothing is sent; calling it twice is harmless. |
 | `email://templates` | resource | Same template listing as `list_templates` |
 
-`list_templates` is `readOnlyHint`. `send_email` is `destructiveHint` and `openWorldHint`, so MCP clients ask for confirmation before running it.
+`list_contacts` and `list_templates` are `readOnlyHint`. `send_email` is `destructiveHint` and `openWorldHint`, so MCP clients ask for confirmation before running it. `discard_draft` is non-destructive and idempotent: cancelling is its own tool, so a user who says "don't send" is never shown a "Send email" approval prompt.
 
 ## Templates
 
 | ID | Use when | Typed variables | Derived by the server |
 |---|---|---|---|
-| `incident-acknowledged` | First reply after triage starts | `jiraKey`, `contactName`, `summary`, `impact` (outage / degraded / minor) | impact label; next-update promise from tier × impact |
-| `incident-update` | Progress update | `jiraKey`, `contactName`, `status` (investigating / identified / monitoring), `update`, `nextUpdateHours` (integer 1–72) | status label; "1 hour" / "N hours" |
-| `incident-resolved` | Fix confirmed | `jiraKey`, `contactName`, `resolvedDate` (YYYY-MM-DD, not in the future), `rootCause`, `prevention` | formatted date |
-| `client-action-required` | Failure classified as client-side | `jiraKey`, `contactName`, `finding`, `action` | none |
+| `incident-acknowledged` | First reply after triage starts | `jiraKey`, `summary`, `impact` (outage / degraded / minor) | impact label; next-update promise from tier × impact |
+| `incident-update` | Progress update | `jiraKey`, `status` (investigating / identified / monitoring), `update`, `nextUpdateHours` (integer 1–72) | status label; "1 hour" / "N hours" |
+| `incident-resolved` | Fix confirmed | `jiraKey`, `resolvedDate` (YYYY-MM-DD, not in the future), `rootCause`, `prevention` | formatted date |
+| `client-action-required` | Failure classified as client-side | `jiraKey`, `finding`, `action` | none |
+
+Every template also gets `contactName`, the recipient's name from the contact list.
 
 ## Design choices
 
-- **Typed template variables.** Each variable is an issue key, a name, bounded text, an enum, an integer with a range, or a full date. `"4 hours"` for `nextUpdateHours` or `"March 15"` for a date is rejected with a message that says what to send instead. Unknown variable names are rejected too, which catches typos. All problems in a draft are reported together.
+- **Typed template variables.** Each variable is an issue key, bounded text, an enum, an integer with a range, or a full date. `"4 hours"` for `nextUpdateHours` or `"March 15"` for a date is rejected with a message that says what to send instead. Unknown variable names are rejected too, which catches typos. All problems in a draft are reported together.
 - **SLA promise derived, not typed.** The acknowledgement's "next update within ..." comes from the tenant's tier and the impact, using the first-response targets of the Jira SLA policy (enterprise outage: 15 minutes). The model cannot promise a different time.
-- **No PII in customer email.** Every text value runs through the same masking rules as Log-MCP. A value that contains an email address, IP, token, API key or card number is rejected, and so is a masked placeholder such as `[IP]` copied from log output. Error messages never repeat the rejected value.
-- **Recipient allowlist per tenant.** `data/contacts.json` lists who may receive email for each tenant. A tenant-a incident cannot be sent to a tenant-b contact. A `contactName` that does not match the listed name produces a warning.
-- **Draft, then confirm.** Drafts expire after 10 minutes and are single use. The draft response tells the model to show the draft and wait for explicit approval.
+- **No PII in customer email.** Every text value runs through the same masking rules as Log-MCP. A value that contains an email address, IP, token, API key or card number is rejected, and so is a masked placeholder such as `[IP]` copied from log output (the message names the placeholder). Error messages never repeat a rejected PII value.
+- **Recipient allowlist per tenant.** `data/contacts.json` lists who may receive email for each tenant, and `list_contacts` exposes it so the model looks up an address instead of guessing one. A tenant-a incident cannot be sent to a tenant-b contact. The greeting uses the listed name; a supplied `contactName` is rejected, so names cannot be misspelled or shortened.
+- **Draft, then confirm.** Drafts expire after 10 minutes and are single use. The draft response tells the model to show the draft and wait for explicit approval. Two layers guard each send: the model waits for the user's reply, and the client asks for approval of the destructive `send_email` call.
 - **Rate limits from the outbox.** 3 emails per recipient and 10 per tenant per hour, counted from the outbox file, so the limits hold across restarts and processes. A rate-limited draft is kept until it expires.
 - **Duplicate warning.** Drafting the same template for the same incident and recipient within 24 hours (for updates: the same status) returns a warning that names the earlier message.
-- **Audit log.** Drafts, sends, cancels and rejections are appended to `data/generated/email-audit.jsonl` with the tenant, template, Jira key and recipient domain. Recipient addresses and email bodies are not written there, and rejection reasons are masked.
+- **Audit log.** Drafts, sends, discards and rejections are appended to `data/generated/email-audit.jsonl` with the tenant, template, Jira key and recipient domain. Recipient addresses and email bodies are not written there, and rejection reasons are masked.
 
 ## Setup
 
 ```bash
 npm install
 npm run build
-npm test          # 11 tests: derived SLA text, typed variables, PII guard, recipient allowlist, single use and expiry, duplicates, rate limits, audit, stdio end-to-end
+npm test          # 11 tests: derived SLA text and contact name, typed variables, PII guard, recipient allowlist and lookup, single use and expiry, duplicates, rate limits, audit, stdio end-to-end
 npm run inspect   # MCP Inspector
 ```
 

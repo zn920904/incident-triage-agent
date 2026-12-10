@@ -6,7 +6,6 @@ import { FIRST_RESPONSE_MINUTES, IMPACTS, formatDuration, type Impact, type Tier
 
 export type VarType =
   | { type: "issueKey" } // Jira key such as INC-7
-  | { type: "name"; maxLength: number } // a person's name
   | { type: "text"; maxLength: number } // one or more plain sentences
   | { type: "enum"; options: readonly string[] }
   | { type: "integer"; min: number; max: number }
@@ -32,8 +31,9 @@ const STATUS_LABELS: Record<(typeof STATUSES)[number], string> = {
 const IMPACT_LABELS: Record<Impact, string> = { outage: "Outage", degraded: "Degraded service", minor: "Minor" };
 
 const jiraKey: VarSpec = { type: "issueKey", description: "Jira incident key, e.g. INC-7" };
-const contactName: VarSpec = { type: "name", maxLength: 80, description: "Recipient's name as listed for the tenant" };
 const SIGNATURE = "Best regards,\nTechFlow Platform Support";
+// The greeting uses the recipient's listed name, so the model never types (or misspells) it
+const CONTACT = "recipient's name from the tenant's contact list";
 
 export const TEMPLATES: Template[] = [
   {
@@ -46,11 +46,10 @@ export const TEMPLATES: Template[] = [
       `We will send the next update within {{nextUpdate}}.\n\n${SIGNATURE}`,
     variables: {
       jiraKey,
-      contactName,
       summary: { type: "text", maxLength: 300, description: "One or two plain sentences on the symptom, no log lines or IDs" },
       impact: { type: "enum", options: IMPACTS, description: "outage, degraded or minor (same scale as the Jira SLA policy)" },
     },
-    derived: { impactLabel: "label for impact", nextUpdate: "first-response target for the tenant's tier x impact" },
+    derived: { contactName: CONTACT, impactLabel: "label for impact", nextUpdate: "first-response target for the tenant's tier x impact" },
   },
   {
     id: "incident-update",
@@ -61,12 +60,11 @@ export const TEMPLATES: Template[] = [
       `We will send the next update within {{nextUpdate}}.\n\n${SIGNATURE}`,
     variables: {
       jiraKey,
-      contactName,
       status: { type: "enum", options: STATUSES, description: "investigating, identified or monitoring" },
       update: { type: "text", maxLength: 600, description: "What changed since the last update, in plain sentences" },
       nextUpdateHours: { type: "integer", min: 1, max: 72, description: "Hours until the next update, a whole number such as 4" },
     },
-    derived: { statusLabel: "label for status", nextUpdate: "nextUpdateHours as '1 hour' / 'N hours'" },
+    derived: { contactName: CONTACT, statusLabel: "label for status", nextUpdate: "nextUpdateHours as '1 hour' / 'N hours'" },
   },
   {
     id: "incident-resolved",
@@ -78,12 +76,11 @@ export const TEMPLATES: Template[] = [
       `If you still see the problem, reply to this email and mention {{jiraKey}}.\n\n${SIGNATURE}`,
     variables: {
       jiraKey,
-      contactName,
       resolvedDate: { type: "date", notInFuture: true, description: "Date the fix was confirmed, YYYY-MM-DD (not in the future)" },
       rootCause: { type: "text", maxLength: 400, description: "Customer-safe root cause, no internal hostnames or IDs" },
       prevention: { type: "text", maxLength: 400, description: "Follow-up actions on the platform side" },
     },
-    derived: { resolvedOn: "resolvedDate formatted as 'December 10, 2026'" },
+    derived: { contactName: CONTACT, resolvedOn: "resolvedDate formatted as 'December 10, 2026'" },
   },
   {
     id: "client-action-required",
@@ -95,11 +92,10 @@ export const TEMPLATES: Template[] = [
       `Once the change is in place, reply to this email and we will confirm from our side.\n\n${SIGNATURE}`,
     variables: {
       jiraKey,
-      contactName,
       finding: { type: "text", maxLength: 400, description: "What the logs show, in plain sentences" },
       action: { type: "text", maxLength: 400, description: "The concrete change the customer should make" },
     },
-    derived: {},
+    derived: { contactName: CONTACT },
   },
 ];
 
@@ -109,7 +105,6 @@ export function findTemplate(id: string): Template | undefined {
 
 // ── validation ───────────────────────────────────────────────────
 const ISSUE_KEY = /^[A-Z][A-Z0-9]+-\d+$/;
-const NAME = /^\p{L}[\p{L} .'-]*$/u;
 const PLACEHOLDER = /\[(EMAIL|IP|TOKEN|API_KEY|CARD)\]/;
 const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f]/; // allows \n (\u000a) only
 const PII_WORDS: Record<string, string> = { email: "an email address", ip: "an IP address", token: "a token", apiKey: "an API key", card: "a card number" };
@@ -143,13 +138,12 @@ function check(name: string, spec: VarSpec, raw: Value, today: string): { value:
       if (spec.notInFuture && s > today) return { error: `${name} cannot be in the future` };
       return { value: s };
     }
-    case "name":
     case "text": {
       if (typeof raw !== "string" || s.length === 0) return { error: `${name} is empty` };
       if (s.length > spec.maxLength) return { error: `${name} is longer than ${spec.maxLength} characters` };
       if (CONTROL.test(s)) return { error: `${name} contains control characters` };
-      if (spec.type === "name" && !NAME.test(s)) return { error: `${name} must be a plain name (letters, spaces, . ' -)` };
-      if (PLACEHOLDER.test(s)) return { error: `${name} contains a masked placeholder such as [EMAIL] copied from the logs; describe it in plain words instead` };
+      const ph = PLACEHOLDER.exec(s);
+      if (ph) return { error: `${name} contains the masked placeholder ${ph[0]} copied from the logs; describe it in plain words instead` };
       const found: Redactions = {};
       maskText(s, found);
       const kinds = Object.keys(found).map((k) => PII_WORDS[k] ?? k);
@@ -169,13 +163,16 @@ export class TemplateError extends Error {}
 
 // Validates every variable (all problems reported at once), derives the server-owned values, then renders
 // in a single pass: a "{{...}}" inside a value is printed as-is, never substituted again.
-export function compose(t: Template, input: Record<string, Value>, ctx: { tier: Tier; now: Date }): Rendered {
+export function compose(t: Template, input: Record<string, Value>, ctx: { tier: Tier; recipientName: string; now: Date }): Rendered {
   const today = ctx.now.toISOString().slice(0, 10);
   const errors: string[] = [];
   const values: Record<string, Value> = {};
 
   const unknown = Object.keys(input).filter((k) => !(k in t.variables));
-  if (unknown.length) errors.push(`unknown variable(s): ${unknown.join(", ")} (expected: ${Object.keys(t.variables).join(", ")})`);
+  const derivedOnly = unknown.filter((k) => k in t.derived);
+  const typos = unknown.filter((k) => !(k in t.derived));
+  if (derivedOnly.length) errors.push(`${derivedOnly.join(", ")} cannot be supplied; the server fills it in (${derivedOnly.map((k) => t.derived[k]).join("; ")})`);
+  if (typos.length) errors.push(`unknown variable(s): ${typos.join(", ")} (expected: ${Object.keys(t.variables).join(", ")})`);
   for (const [name, spec] of Object.entries(t.variables)) {
     const raw = input[name];
     if (raw === undefined || String(raw).trim() === "") { errors.push(`${name} is required (${spec.description})`); continue; }
@@ -185,7 +182,7 @@ export function compose(t: Template, input: Record<string, Value>, ctx: { tier: 
   }
   if (errors.length) throw new TemplateError(`Draft rejected: ${errors.join("; ")}`);
 
-  const derived: Record<string, string> = {};
+  const derived: Record<string, string> = { contactName: ctx.recipientName };
   if (values.impact) {
     const impact = values.impact as Impact;
     derived.impactLabel = IMPACT_LABELS[impact];

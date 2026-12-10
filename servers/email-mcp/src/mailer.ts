@@ -31,7 +31,7 @@ export interface Draft {
 // Audit lines keep the recipient's domain only, and every free-text field is masked
 export interface AuditRecord {
   at: string;
-  event: "draft" | "send" | "cancelled" | "rejected";
+  event: "draft" | "send" | "discarded" | "rejected";
   stage: "draft" | "send";
   tenantId?: string;
   templateId?: string;
@@ -56,7 +56,7 @@ export class Mailer {
   private drafts = new Map<string, Draft>();
 
   constructor(
-    private directory: Directory,
+    readonly directory: Directory,
     readonly outbox: Outbox,
     private audit: JsonlFile<AuditRecord>,
     private now: () => Date = () => new Date()
@@ -75,7 +75,7 @@ export class Mailer {
       if (!template) throw new EmailError(`Unknown template ${input.templateId}. Call list_templates for the available IDs.`);
 
       const now = this.now();
-      const r = compose(template, input.variables, { tier: tenant.tier, now });
+      const r = compose(template, input.variables, { tier: tenant.tier, recipientName: contact.name, now });
       const jiraKey = String(r.values.jiraKey);
       const status = r.values.status ? `/${r.values.status}` : "";
       const dedupeKey = `${tenant.id}/${contact.email.toLowerCase()}/${template.id}/${jiraKey}${status}`;
@@ -97,9 +97,6 @@ export class Mailer {
       this.drafts.set(draft.draftId, draft);
 
       const warnings: string[] = [];
-      if (contact.name !== r.values.contactName) {
-        warnings.push(`contactName "${r.values.contactName}" differs from the listed name for this recipient ("${contact.name}").`);
-      }
       const prior = this.outbox.since(new Date(now.getTime() - DUPLICATE_WINDOW_MS)).filter((s) => s.dedupeKey === dedupeKey);
       if (prior.length) {
         const last = prior[prior.length - 1];
@@ -125,9 +122,13 @@ export class Mailer {
     return d;
   }
 
-  cancel(draftId: string): void {
-    const d = this.getDraft(draftId);
-    this.log({ stage: "send", event: "cancelled", draftId: draftId.trim().toUpperCase(), tenantId: d?.tenantId, jiraKey: d?.jiraKey });
+  // Drops a draft the user declined. Idempotent: an unknown or expired draft is reported, not an error.
+  discard(draftId: string): { draftId: string; discarded: boolean } {
+    const key = draftId.trim().toUpperCase();
+    const d = this.getDraft(key);
+    if (d) this.drafts.delete(key);
+    this.log({ stage: "send", event: "discarded", draftId: key, tenantId: d?.tenantId, jiraKey: d?.jiraKey });
+    return { draftId: key, discarded: Boolean(d) };
   }
 
   // Returns a reason when a limit is reached, counting from the outbox

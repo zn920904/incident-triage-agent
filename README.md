@@ -50,14 +50,14 @@ flowchart TB
 
 ## MCP servers
 
-Target: **16 tools, 7 resources.**
+Target: **18 tools, 7 resources.**
 
 | Server | Tools | Resources |
 |---|---|---|
 | **Log-MCP** (phase 1 ✅) | `search_logs`, `get_error_summary` ✅; `correlate_request`, `classify_failure` (with ELK) | `logs://tenants/{tenantId}/recent-errors`, `logs://sources` |
 | **Jira-MCP** ✅ | `search_issues`, `get_issue`, `get_sla_targets`, `create_bug`, `add_comment` | `jira://issues/{key}`, `jira://sla-policy` |
 | **Docs-MCP** ✅ | `search_docs`, `get_doc`, `list_docs`, `suggest_related_docs` | `docs://index`, `docs://{slug}` |
-| **Email-MCP** ✅ | `list_templates`, `draft_email`, `send_email` | `email://templates` |
+| **Email-MCP** ✅ | `list_contacts`, `list_templates`, `draft_email`, `send_email`, `discard_draft` | `email://templates` |
 
 ### Key design points
 

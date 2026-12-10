@@ -37,6 +37,12 @@ export class Directory {
     return c;
   }
 
+  // Contacts of one tenant, for list_contacts
+  contacts(tenantId: string): { tenantId: string; tier: Tier; contacts: Contact[] } {
+    const t = this.tenant(tenantId);
+    return { tenantId: t.id, tier: t.tier, contacts: t.contacts };
+  }
+
   get size() {
     const all = [...this.tenants.values()];
     return { tenants: all.length, contacts: all.reduce((n, t) => n + t.contacts.length, 0) };
