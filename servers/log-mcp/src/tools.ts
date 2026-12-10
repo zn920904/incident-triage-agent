@@ -1,0 +1,70 @@
+// MCP tools: search_logs and get_error_summary. Both are tenant-scoped and return masked text only.
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { z } from "zod";
+import { LogService, UnknownTenantError, resolveWindow } from "./logs.js";
+import { LEVELS, TENANT_ID, TenantRequiredError } from "./sources/types.js";
+
+const ok = (data: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] });
+const fail = (text: string) => ({ isError: true, content: [{ type: "text" as const, text }] });
+const log = (msg: string) => process.stderr.write(`[log-mcp] ${msg}\n`);
+
+async function guarded<T>(fn: () => Promise<T>) {
+  try {
+    return ok(await fn());
+  } catch (err) {
+    if (err instanceof UnknownTenantError || err instanceof TenantRequiredError) return fail(err.message);
+    log(`unexpected error: ${(err as Error).stack ?? err}`);
+    return fail("Unexpected error while reading logs. See the server log for details.");
+  }
+}
+
+// Reading logs writes only an audit line, never changes data: read-only for clients
+const READ_ONLY = { readOnlyHint: true, destructiveHint: false, openWorldHint: false } as const;
+const MASKING = "PII (emails, IPs, tokens, API keys, card numbers) is replaced with placeholders such as [EMAIL] before results are returned.";
+
+export function registerTools(server: McpServer, logs: LogService): void {
+  const tenantId = z.string().trim().toLowerCase().regex(TENANT_ID, "Tenant IDs look like tenant-a").describe("Tenant to query, e.g. tenant-a. Every query covers exactly one tenant.");
+  const window = {
+    sinceMinutes: z.number().int().min(1).max(10_080).default(1440).describe("Look back this many minutes from now (max 7 days). Ignored when from is set."),
+    from: z.iso.datetime({ offset: true }).optional().describe("Window start, ISO 8601"),
+    to: z.iso.datetime({ offset: true }).optional().describe("Window end, ISO 8601 (default now)"),
+  };
+
+  // ── search_logs ───────────────────────────────────────────────
+  server.registerTool(
+    "search_logs",
+    {
+      description: `Search one tenant's application logs, newest first. Filter by service, level, HTTP status, error code and free text (matched against masked text). Use get_error_summary first for an overview, then search_logs for examples. ${MASKING}`,
+      annotations: READ_ONLY,
+      inputSchema: {
+        tenantId,
+        text: z.string().trim().max(200).optional().describe("Free text in message, route, upstream or request ID, e.g. 'upstream connect error'. Empty means no text filter."),
+        service: z.string().trim().toLowerCase().max(50).optional().describe("Service, e.g. webhooks, payments-api, auth, reporting, search, delivery-queue"),
+        level: z.enum(LEVELS).optional().describe("Exact level"),
+        minLevel: z.enum(LEVELS).optional().describe("This level or more severe, e.g. warn"),
+        status: z.number().int().min(100).max(599).optional().describe("Exact HTTP status, e.g. 502"),
+        errorCode: z.string().trim().max(40).optional().describe('Exact error code, e.g. "502" or "ERR-429"'),
+        ...window,
+        limit: z.number().int().min(1).max(100).default(20).describe("Maximum records to return (1-100)"),
+      },
+    },
+    async ({ sinceMinutes, from, to, ...p }) =>
+      guarded(() => logs.search({ ...p, window: resolveWindow({ sinceMinutes, from, to }) }))
+  );
+
+  // ── get_error_summary ─────────────────────────────────────────
+  server.registerTool(
+    "get_error_summary",
+    {
+      description: `Summarize one tenant's errors in a time window: total and error counts, error rate, and groups by service + HTTP status + error code with first/last seen, top routes, a sample message and request IDs. Each group includes docsQuery, a ready-made query for the runbook search. Also returns the tenant's support tier. One tenant per call: to check whether an issue is tenant-specific or platform-wide, call it once for each tenant listed in logs://sources (tenant-a to tenant-d). ${MASKING}`,
+      annotations: READ_ONLY,
+      inputSchema: {
+        tenantId,
+        service: z.string().trim().toLowerCase().max(50).optional().describe("Only this service"),
+        ...window,
+      },
+    },
+    async ({ tenantId, service, sinceMinutes, from, to }) =>
+      guarded(() => logs.errorSummary(tenantId, resolveWindow({ sinceMinutes, from, to }), service))
+  );
+}

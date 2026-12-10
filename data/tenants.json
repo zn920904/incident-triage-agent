@@ -1,0 +1,6 @@
+[
+  { "id": "tenant-a", "name": "Tenant A (synthetic)", "tier": "enterprise" },
+  { "id": "tenant-b", "name": "Tenant B (synthetic)", "tier": "professional" },
+  { "id": "tenant-c", "name": "Tenant C (synthetic)", "tier": "starter" },
+  { "id": "tenant-d", "name": "Tenant D (synthetic)", "tier": "enterprise" }
+]

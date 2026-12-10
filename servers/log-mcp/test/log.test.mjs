@@ -1,0 +1,153 @@
+// Tests for log-mcp. Run with: npm test (builds first, then uses node:test against dist/).
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { maskDeep, maskText } from "../dist/pii.js";
+import { JsonlLogSource } from "../dist/sources/jsonl.js";
+import { LogService, loadTenants, resolveWindow } from "../dist/logs.js";
+
+const ROOT = resolve(import.meta.dirname, "..");
+const TENANTS = resolve(ROOT, "..", "..", "data", "tenants.json");
+// Raw PII planted by the generator; none of it may appear in any output
+const RAW_PII = ["ops@acme-corp.example", "@tenant-a.example", "finance@tenant-c.example", "203.0.113.42", "198.51.100.", "4242 4242 4242 4242", "sk_live_", "tf_live_", "eyJhbGci"];
+
+let dir, logFile, auditFile, logs;
+before(() => {
+  dir = mkdtempSync(join(tmpdir(), "log-mcp-"));
+  logFile = join(dir, "app-logs.jsonl");
+  auditFile = join(dir, "audit.jsonl");
+  execFileSync(process.execPath, [join(ROOT, "dist", "generate.js"), "--out", logFile], { stdio: "pipe" });
+  logs = new LogService(new JsonlLogSource(logFile), loadTenants(TENANTS), auditFile);
+});
+after(() => rmSync(dir, { recursive: true, force: true }));
+
+const last = (minutes) => resolveWindow({ sinceMinutes: minutes });
+const assertNoPii = (value) => {
+  const text = JSON.stringify(value);
+  for (const p of RAW_PII) assert.ok(!text.includes(p), `raw PII leaked: ${p}`);
+};
+
+// ── masking ────────────────────────────────────────────────────
+test("masks each PII kind with a placeholder and counts it", () => {
+  const counts = {};
+  const out = maskText("mail ops@acme.example ip 203.0.113.42 auth Bearer abc.def-123 jwt eyJa.eyJb.sig key sk_live_ABCDEFGH12 api_key=hunter2 (password: 's3cret') card 4242 4242 4242 4242", counts);
+  assert.equal(out, "mail [EMAIL] ip [IP] auth Bearer [TOKEN] jwt [TOKEN] key [API_KEY] api_key=[API_KEY] (password: '[API_KEY]') card [CARD]");
+  assert.deepEqual(counts, { token: 2, apiKey: 3, email: 1, ip: 1, card: 1 });
+});
+
+test("does not mask things that only look like PII", () => {
+  const text = "reindex stopped at 62% (1240000 of 2000000 docs) req_hcb8uj8v v2.3 at 2026-12-10T03:31:44Z host hooks.acme-corp.example 1234 5678 9012 3456";
+  assert.equal(maskText(text), text); // last digit run fails the Luhn check
+});
+
+test("no raw PII survives masking anywhere in the generated logs", () => {
+  const all = readFileSync(logFile, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  assert.ok(RAW_PII.some((p) => JSON.stringify(all).includes(p))); // the fixture really contains PII
+  assertNoPii(maskDeep(all));
+});
+
+// ── tenant isolation ───────────────────────────────────────────
+test("the adapter refuses queries without a tenant and never mixes tenants", async () => {
+  const source = new JsonlLogSource(logFile);
+  await assert.rejects(source.query({}), /exactly one tenant_id/);
+  await assert.rejects(source.query({ tenantId: "*" }), /exactly one tenant_id/);
+  const rows = await source.query({ tenantId: "tenant-a" });
+  assert.ok(rows.length > 0 && rows.every((r) => r.tenant_id === "tenant-a"));
+});
+
+test("unknown tenants are rejected; another tenant's name finds nothing", async () => {
+  await assert.rejects(logs.search({ tenantId: "tenant-z", window: last(1440), limit: 5 }), /Unknown tenant/);
+  const res = await logs.search({ tenantId: "tenant-a", text: "tenant-c", window: last(10_080), limit: 5 });
+  assert.equal(res.total, 0);
+});
+
+// ── search and summary ─────────────────────────────────────────
+test("search returns masked records, newest first, and reports redactions", async () => {
+  const res = await logs.search({ tenantId: "tenant-a", service: "webhooks", status: 502, window: last(1440), limit: 10 });
+  assert.equal(res.total, 60);
+  assert.equal(res.returned, 10);
+  assert.ok(res.records.every((r, i, a) => i === 0 || a[i - 1].timestamp >= r.timestamp));
+  assert.equal(res.records[0].clientIp, "[IP]");
+  assert.match(res.records[0].message, /owner \[EMAIL\], source \[IP\]/);
+  assert.ok(res.redactions.email >= 10 && res.redactions.ip >= 20);
+  assertNoPii(res);
+});
+
+test("text search runs on masked text, so it cannot probe for an email", async () => {
+  assert.equal((await logs.search({ tenantId: "tenant-a", text: "ops@acme-corp.example", window: last(1440), limit: 5 })).total, 0);
+  assert.equal((await logs.search({ tenantId: "tenant-a", text: "upstream connect error", window: last(1440), limit: 5 })).total, 60);
+});
+
+test("error summary groups by service + status + code and suggests a docs query", async () => {
+  const s = await logs.errorSummary("tenant-a", last(1440));
+  assert.deepEqual([s.groups[0].service, s.groups[0].status, s.groups[0].errorCode, s.groups[0].count], ["webhooks", 502, "502", 60]);
+  assert.equal(s.groups[0].docsQuery, "webhooks 502");
+  assert.ok(s.groups.some((g) => g.service === "auth" && g.status === 504 && g.count === 20));
+  assert.ok(s.errorRate > 0 && s.errorRate < 100);
+  assertNoPii(s);
+  const d = await logs.errorSummary("tenant-d", last(1440)); // no error code: service + keywords, slow 200s marked delayed
+  assert.deepEqual(d.groups.map((g) => g.docsQuery).sort(), ["delivery-queue slow endpoint holding", "payments-api 500", "webhooks delayed latency delivered"]);
+  const c = await logs.errorSummary("tenant-c", last(4320), "reporting");
+  assert.deepEqual([c.groups[0].status, c.groups[0].docsQuery], [504, "reporting 504"]);
+});
+
+test("a window with no data explains why", async () => {
+  const old = resolveWindow({ from: "2020-01-01T00:00:00Z", to: "2020-01-02T00:00:00Z" });
+  const res = await logs.search({ tenantId: "tenant-b", window: old, limit: 5 });
+  assert.equal(res.total, 0);
+  assert.match(res.hint, /No logs for tenant-b/);
+});
+
+test("the audit log records who asked what, never log contents", () => {
+  const lines = readFileSync(auditFile, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  assert.ok(lines.length >= 5 && lines.every((l) => l.tool && l.tenantId && l.timestamp));
+  assert.ok(!readFileSync(auditFile, "utf8").includes("upstream connect error or disconnect"));
+  // the query text is masked too: searching for an email does not write that email to the audit file
+  assert.ok(!readFileSync(auditFile, "utf8").includes("ops@acme-corp.example"));
+  assert.ok(lines.some((l) => l.filters?.text === "[EMAIL]"));
+});
+
+// ── end to end over stdio ──────────────────────────────────────
+test("MCP server: tools, resources, validation and masking over stdio", async () => {
+  const env = { ...process.env, LOG_FILE: logFile, LOG_AUDIT_FILE: auditFile, TENANTS_FILE: TENANTS };
+  const client = new Client({ name: "log-mcp-test", version: "1.0.0" });
+  await client.connect(new StdioClientTransport({ command: process.execPath, args: [join(ROOT, "dist", "index.js")], env, stderr: "ignore" }));
+  const call = async (name, args) => client.callTool({ name, arguments: args });
+  try {
+    const tools = (await client.listTools()).tools;
+    assert.deepEqual(tools.map((t) => t.name).sort(), ["get_error_summary", "search_logs"]);
+    assert.ok(tools.every((t) => t.annotations?.readOnlyHint === true));
+
+    const summary = JSON.parse((await call("get_error_summary", { tenantId: "TENANT-A" })).content[0].text); // case-insensitive
+    assert.equal(summary.groups[0].docsQuery, "webhooks 502");
+    assert.equal(summary.tier, "enterprise"); // tier comes with the summary so escalation rules can be applied
+    assertNoPii(summary);
+
+    // Inspector sends "" for a field that was typed in and then cleared: treat it as no filter
+    const pay = JSON.parse((await call("search_logs", { tenantId: "tenant-b", text: "", service: "payments-api", errorCode: "", status: 500, sinceMinutes: 2880 })).content[0].text);
+    assert.ok(pay.total > 0 && pay.records.every((r) => r.tenant_id === "tenant-b"));
+    assert.match(pay.records[0].message, /card \[CARD\] for \[EMAIL\] \(api_key=\[API_KEY\]\)/);
+    assertNoPii(pay);
+
+    const bad = await call("search_logs", { tenantId: "*" });
+    assert.equal(bad.isError, true); // schema rejects anything but tenant-xxx (-32602)
+    const unknown = await call("search_logs", { tenantId: "tenant-z" });
+    assert.equal(unknown.isError, true);
+    assert.match(unknown.content[0].text, /Unknown tenant/);
+
+    const listed = (await client.listResources()).resources;
+    assert.deepEqual(listed.map((r) => r.uri), ["logs://sources", "logs://tenants/tenant-a/recent-errors", "logs://tenants/tenant-b/recent-errors", "logs://tenants/tenant-c/recent-errors", "logs://tenants/tenant-d/recent-errors"]);
+    const sources = JSON.parse((await client.readResource({ uri: "logs://sources" })).contents[0].text);
+    assert.equal(sources.tenants.length, 4);
+    const recent = JSON.parse((await client.readResource({ uri: "logs://tenants/tenant-d/recent-errors" })).contents[0].text);
+    assert.ok(recent.groups.some((g) => g.service === "delivery-queue"));
+    await assert.rejects(client.readResource({ uri: "logs://tenants/tenant-z/recent-errors" }), (e) => e.code === -32002);
+  } finally {
+    await client.close();
+  }
+});

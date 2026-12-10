@@ -54,7 +54,7 @@ Target: **16 tools, 7 resources.**
 
 | Server | Tools | Resources |
 |---|---|---|
-| **Log-MCP** | `search_logs`, `get_error_summary`, `correlate_request`, `classify_failure` | `logs://tenants/{tenantId}/recent-errors`, `logs://sources` |
+| **Log-MCP** (phase 1 ✅) | `search_logs`, `get_error_summary` ✅; `correlate_request`, `classify_failure` (with ELK) | `logs://tenants/{tenantId}/recent-errors`, `logs://sources` |
 | **Jira-MCP** ✅ | `search_issues`, `get_issue`, `get_sla_targets`, `create_bug`, `add_comment` | `jira://issues/{key}`, `jira://sla-policy` |
 | **Docs-MCP** ✅ | `search_docs`, `get_doc`, `list_docs`, `suggest_related_docs` | `docs://index`, `docs://{slug}` |
 | **Email-MCP** | `list_templates`, `draft_email`, `send_email` | `email://templates` |
@@ -75,7 +75,8 @@ Target: **16 tools, 7 resources.**
 
 | Source | Real or simulated | Notes |
 |---|---|---|
-| Elasticsearch | **Real** (local Docker) | Seeded with synthetic multi-tenant API/webhook logs |
+| Application logs (phase 1) | **Synthetic JSONL** (`data/generated/`, `npm run generate`) | ~7,000 records over 7 days for 4 tenants, mirroring INC-4..9, with fake PII to exercise masking |
+| Elasticsearch | **Real** (local Docker, planned) | Same synthetic logs, behind the same `LogSource` interface |
 | OCI Logging | **Mock adapter** | Implements the same interface; parses LQL-style queries over local data |
 | Jira | **Real** (Jira Cloud free plan) | Bugs are created through the REST API |
 | Runbooks, postmortems, FAQs | Written for this project (`docs/kb/`) | 15 docs: 502, 503/504, TLS handshake, cert expiry, webhook signature and delays, payments 500, search reindex, login, CSV export, rate limiting, SLA |
@@ -116,7 +117,8 @@ incident-triage-agent/
 ├── docs/
 │   └── kb/                      # runbooks/, postmortems/, faq/ (Markdown + YAML frontmatter)
 ├── data/
-│   └── tenants.json
+│   ├── tenants.json
+│   └── generated/               # synthetic logs + audit log (git-ignored)
 ├── scripts/                     # generate-logs, seed-elk, seed-jira
 ├── eval/
 │   └── incidents/               # benchmark scenarios + expected results
@@ -140,7 +142,7 @@ TypeScript · Node.js · `@modelcontextprotocol/sdk` · Zod · Express · Elasti
 | MCP fundamentals | 1–5 | ✅ |
 | Jira-MCP | 6 (ticket server) | ✅ |
 | Docs-MCP | 7 (knowledge base server) | ✅ |
-| Log-MCP: PII masking, tenant isolation | 8 (CRM server, PII rules) | ⬜ |
+| Log-MCP: PII masking, tenant isolation | 8 (CRM server, PII rules) | ✅ |
 | Log-MCP: ELK + OCI mock routing, correlation | extension | ⬜ |
 | Email-MCP | 9 (email server) | ⬜ |
 | Triage workflow across all servers | 10 (orchestration) | ⬜ |
@@ -152,4 +154,4 @@ TypeScript · Node.js · `@modelcontextprotocol/sdk` · Zod · Express · Elasti
 
 ## Setup
 
-Each server has its own README with setup steps: [Jira-MCP](servers/jira-mcp/README.md), [Docs-MCP](servers/docs-mcp/README.md). Setup for the remaining servers will be added as they are built. Secrets go in `.env`, which is never committed. Use `.env.example` as a template.
+Each server has its own README with setup steps: [Log-MCP](servers/log-mcp/README.md), [Jira-MCP](servers/jira-mcp/README.md), [Docs-MCP](servers/docs-mcp/README.md). Setup for the remaining servers will be added as they are built. Secrets go in `.env`, which is never committed. Use `.env.example` as a template.

@@ -1,0 +1,60 @@
+# Log-MCP
+
+MCP server that lets Claude search one tenant's application logs at a time, with PII masked before anything leaves the server. Part of the [Incident Triage Agent](../../README.md).
+
+Phase 1 (this version) reads synthetic logs from a local JSONL file. Elasticsearch and an OCI Logging mock will plug in later behind the same `LogSource` interface.
+
+## Tools and resources
+
+| Name | Kind | What it does |
+|---|---|---|
+| `search_logs` | tool | One tenant's logs, newest first. Filters: service, level / minimum level, HTTP status, error code, free text, time window. Returns masked records and redaction counts. |
+| `get_error_summary` | tool | One tenant's errors in a window, grouped by service + status + error code: count, first/last seen, top routes, sample message, request IDs, and `docsQuery` for the runbook search. |
+| `logs://sources` | resource | Configured source, known tenants, data time range, masking rules |
+| `logs://tenants/{tenantId}/recent-errors` | resource template | Error summary for the last 24 hours; listable, with tenant completion |
+
+Both tools are marked `readOnlyHint`.
+
+## Design choices
+
+- **Tenant isolation in the adapter.** `LogQuery.tenantId` is required by the type, and the adapter throws if it is missing or malformed, so no tool can read across tenants by mistake. Tenant IDs must match `^tenant-[a-z0-9]+$` and be listed in `data/tenants.json`; unknown tenants are rejected.
+- **PII masked with placeholders.** Emails, IPv4/IPv6 addresses, bearer tokens and JWTs, API keys (`sk_live_…`, `api_key=…`, `password: …`) and card numbers (Luhn-checked) become `[EMAIL]`, `[IP]`, `[TOKEN]`, `[API_KEY]`, `[CARD]` in every string field. Each response reports how many values of each kind were replaced.
+- **Search runs on masked text.** Free-text queries match the masked message, so a query cannot be used to test whether a given email or IP appears in the logs.
+- **Audit log.** Every query appends one line to `data/generated/log-access-audit.jsonl`: tool, tenant, filters, window, counts. Log contents are never written there.
+- **Links to the other servers.** Error codes match docs-mcp's `errorCodes`, and each summary group carries a ready-made `docsQuery` (e.g. `webhooks 502`). `tenant_id` values match the Jira labels (`tenant-a`).
+- **Explained empty results.** When a window has no data, the response says whether the data is older than the window (regenerate the logs) or the filters matched nothing.
+
+## Sample data
+
+`npm run generate` writes about 7,000 records covering the last 7 days for tenant-a..d: normal traffic plus the incidents behind INC-4..9 (webhook 502s and login 504s for tenant-a, payments 500 for all tenants, a stalled reindex for tenant-b, CSV export 504s and rate limits for tenant-c, a delivery backlog for tenant-d). Messages contain fake PII (`.example` emails, documentation IP ranges, test card numbers, fake keys) on purpose. The output is git-ignored; regenerate it when the data is older than the window you query.
+
+## Setup
+
+```bash
+npm install
+npm run build
+npm run generate  # sample logs in ../../data/generated/
+npm test          # 11 tests: masking, leak scan, tenant isolation, search, summary, audit, stdio end-to-end
+npm run inspect   # MCP Inspector
+```
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `LOG_FILE` | `<repo>/data/generated/app-logs.jsonl` | JSONL log records |
+| `TENANTS_FILE` | `<repo>/data/tenants.json` | Known tenants |
+| `LOG_AUDIT_FILE` | `<repo>/data/generated/log-access-audit.jsonl` | Query audit log |
+
+Claude Desktop (`claude_desktop_config.json`), with absolute paths:
+
+```json
+{
+  "mcpServers": {
+    "log-mcp": {
+      "command": "node",
+      "args": ["/ABS/PATH/servers/log-mcp/dist/index.js"]
+    }
+  }
+}
+```
+
+No secrets are needed.
