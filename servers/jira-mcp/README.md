@@ -22,13 +22,14 @@ MCP server that lets Claude search, read, create and comment on Jira Cloud issue
 - **Idempotent bug creation.** `create_bug` checks for an unresolved bug with the same summary first; `allowDuplicate` overrides.
 - **SLA policy as both a resource and a tool.** Resources are application-controlled: in Claude Desktop the user attaches them, the model cannot fetch them by itself. Tools are model-controlled. In testing, Claude could not quote response targets before creating a bug because the policy was only a resource. `jira://sla-policy` stays for users and inspectors; `get_sla_targets` lets the model check targets and classify impact before it writes anything.
 - **Tool annotations.** Read tools are marked `readOnlyHint`, write tools are not, so clients can treat them differently (e.g. ask for approval only on writes).
-- **ADF conversion.** Jira REST v3 stores rich text as Atlassian Document Format; the server converts it to and from plain text, keeping paragraphs (blank lines) and line breaks so text round-trips.
+- **ADF conversion.** Jira REST v3 stores rich text as Atlassian Document Format; the server converts it to and from plain text, keeping paragraphs (blank lines) and line breaks so text round-trips. URLs get an ADF link mark, because the REST API does not auto-link them the way the web editor does.
 
 ## Setup
 
 ```bash
 npm install
 npm run build
+npm test                # ADF converter tests
 cp .env.example .env    # then fill in values; leave blank for mock mode
 npm run inspect         # MCP Inspector
 ```

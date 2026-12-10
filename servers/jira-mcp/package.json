@@ -5,7 +5,8 @@
   "scripts": {
     "build": "tsc",
     "start": "node --env-file-if-exists=.env dist/index.js",
-    "inspect": "npx @modelcontextprotocol/inspector node --env-file-if-exists=.env dist/index.js"
+    "inspect": "npx @modelcontextprotocol/inspector node --env-file-if-exists=.env dist/index.js",
+    "test": "tsc && node --test"
   },
   "keywords": [],
   "author": "",
