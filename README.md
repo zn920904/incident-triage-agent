@@ -57,7 +57,7 @@ Target: **16 tools, 7 resources.**
 | **Log-MCP** (phase 1 ✅) | `search_logs`, `get_error_summary` ✅; `correlate_request`, `classify_failure` (with ELK) | `logs://tenants/{tenantId}/recent-errors`, `logs://sources` |
 | **Jira-MCP** ✅ | `search_issues`, `get_issue`, `get_sla_targets`, `create_bug`, `add_comment` | `jira://issues/{key}`, `jira://sla-policy` |
 | **Docs-MCP** ✅ | `search_docs`, `get_doc`, `list_docs`, `suggest_related_docs` | `docs://index`, `docs://{slug}` |
-| **Email-MCP** | `list_templates`, `draft_email`, `send_email` | `email://templates` |
+| **Email-MCP** ✅ | `list_templates`, `draft_email`, `send_email` | `email://templates` |
 
 ### Key design points
 
@@ -66,7 +66,7 @@ Target: **16 tools, 7 resources.**
 - **PII masking**: emails, IPs, bearer tokens and API keys are scrubbed from log lines before they reach the model.
 - **SLA-based triage**: bug priority comes from tenant tier × impact (see `jira://sla-policy`).
 - **Runbook search with BM25F**: field-weighted ranking with IDF over runbooks, postmortems and FAQs; error codes such as `ERR-429` are indexed as whole tokens.
-- **Human-in-the-loop email**: draft → confirm → send, with rate limiting to prevent unintended replies or escalations.
+- **Human-in-the-loop email**: draft → confirm → send, template-only, with typed variables, a per-tenant recipient allowlist, a PII guard on every value, and rate limiting to prevent unintended replies or escalations.
 - **Production hardening**: Streamable HTTP transport, API-key auth, Zod input validation, response caching, structured logging and unit tests.
 
 ---
@@ -80,7 +80,8 @@ Target: **16 tools, 7 resources.**
 | OCI Logging | **Mock adapter** | Implements the same interface; parses LQL-style queries over local data |
 | Jira | **Real** (Jira Cloud free plan) | Bugs are created through the REST API |
 | Runbooks, postmortems, FAQs | Written for this project (`docs/kb/`) | 15 docs: 502, 503/504, TLS handshake, cert expiry, webhook signature and delays, payments 500, search reindex, login, CSV export, rate limiting, SLA |
-| Email | **Simulated** | Written to `data/sent-emails.jsonl`; nothing is sent |
+| Customer contacts | Synthetic (`data/contacts.json`) | Allowed email recipients per tenant |
+| Email | **Simulated** | Written to `data/generated/sent-emails.jsonl`; nothing is sent |
 
 All logs and tenants are synthetic. No real customer data is used.
 
@@ -118,6 +119,7 @@ incident-triage-agent/
 │   └── kb/                      # runbooks/, postmortems/, faq/ (Markdown + YAML frontmatter)
 ├── data/
 │   ├── tenants.json
+│   ├── contacts.json            # allowed email recipients per tenant (synthetic)
 │   └── generated/               # synthetic logs + audit log (git-ignored)
 ├── scripts/                     # generate-logs, seed-elk, seed-jira
 ├── eval/
@@ -144,7 +146,7 @@ TypeScript · Node.js · `@modelcontextprotocol/sdk` · Zod · Express · Elasti
 | Docs-MCP | 7 (knowledge base server) | ✅ |
 | Log-MCP: PII masking, tenant isolation | 8 (CRM server, PII rules) | ✅ |
 | Log-MCP: ELK + OCI mock routing, correlation | extension | ⬜ |
-| Email-MCP | 9 (email server) | ⬜ |
+| Email-MCP | 9 (email server) | ✅ |
 | Triage workflow across all servers | 10 (orchestration) | ⬜ |
 | Streamable HTTP + API-key auth | 11 | ⬜ |
 | Caching, structured logging, tests | 12 | ⬜ |
@@ -154,4 +156,4 @@ TypeScript · Node.js · `@modelcontextprotocol/sdk` · Zod · Express · Elasti
 
 ## Setup
 
-Each server has its own README with setup steps: [Log-MCP](servers/log-mcp/README.md), [Jira-MCP](servers/jira-mcp/README.md), [Docs-MCP](servers/docs-mcp/README.md). Setup for the remaining servers will be added as they are built. Secrets go in `.env`, which is never committed. Use `.env.example` as a template.
+Each server has its own README with setup steps: [Log-MCP](servers/log-mcp/README.md), [Jira-MCP](servers/jira-mcp/README.md), [Docs-MCP](servers/docs-mcp/README.md), [Email-MCP](servers/email-mcp/README.md). Secrets go in `.env`, which is never committed. Use `.env.example` as a template.

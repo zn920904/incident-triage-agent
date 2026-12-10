@@ -1,0 +1,15 @@
+{
+  "tenant-a": [
+    { "email": "oncall@tenant-a.example", "name": "Priya Shah", "role": "On-call lead" },
+    { "email": "cto@tenant-a.example", "name": "Marcus Webb", "role": "CTO" }
+  ],
+  "tenant-b": [
+    { "email": "support@tenant-b.example", "name": "Lena Fischer", "role": "Support manager" }
+  ],
+  "tenant-c": [
+    { "email": "admin@tenant-c.example", "name": "Tom Okafor", "role": "Account admin" }
+  ],
+  "tenant-d": [
+    { "email": "platform@tenant-d.example", "name": "Sofia Rossi", "role": "Platform engineer" }
+  ]
+}
