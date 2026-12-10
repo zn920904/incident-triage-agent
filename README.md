@@ -50,13 +50,13 @@ flowchart TB
 
 ## MCP servers
 
-Target: **14 tools, 6 resources.**
+Target: **16 tools, 7 resources.**
 
 | Server | Tools | Resources |
 |---|---|---|
 | **Log-MCP** | `search_logs`, `get_error_summary`, `correlate_request`, `classify_failure` | `logs://tenants/{tenantId}/recent-errors`, `logs://sources` |
-| **Jira-MCP** | `search_issues`, `get_issue`, `create_bug`, `add_comment` | `jira://issues/{key}`, `jira://sla-policy` |
-| **Docs-MCP** | `search_runbooks`, `get_runbook`, `match_error_signature` | `docs://runbooks/{id}` |
+| **Jira-MCP** ✅ | `search_issues`, `get_issue`, `get_sla_targets`, `create_bug`, `add_comment` | `jira://issues/{key}`, `jira://sla-policy` |
+| **Docs-MCP** ✅ | `search_docs`, `get_doc`, `list_docs`, `suggest_related_docs` | `docs://index`, `docs://{slug}` |
 | **Email-MCP** | `list_templates`, `draft_email`, `send_email` | `email://templates` |
 
 ### Key design points
@@ -65,6 +65,7 @@ Target: **14 tools, 6 resources.**
 - **Tenant isolation**: every log query must include a `tenant_id`, and adapters enforce the filter, so one tenant's logs never leak into another's results.
 - **PII masking**: emails, IPs, bearer tokens and API keys are scrubbed from log lines before they reach the model.
 - **SLA-based triage**: bug priority comes from tenant tier × impact (see `jira://sla-policy`).
+- **Runbook search with BM25F**: field-weighted ranking with IDF over runbooks, postmortems and FAQs; error codes such as `ERR-429` are indexed as whole tokens.
 - **Human-in-the-loop email**: draft → confirm → send, with rate limiting to prevent unintended replies or escalations.
 - **Production hardening**: Streamable HTTP transport, API-key auth, Zod input validation, response caching, structured logging and unit tests.
 
@@ -77,7 +78,7 @@ Target: **14 tools, 6 resources.**
 | Elasticsearch | **Real** (local Docker) | Seeded with synthetic multi-tenant API/webhook logs |
 | OCI Logging | **Mock adapter** | Implements the same interface; parses LQL-style queries over local data |
 | Jira | **Real** (Jira Cloud free plan) | Bugs are created through the REST API |
-| Runbooks | Written for this project | 502, 503/504, TLS handshake, cert expiry, webhook signature mismatch, rate limiting |
+| Runbooks, postmortems, FAQs | Written for this project (`docs/kb/`) | 15 docs: 502, 503/504, TLS handshake, cert expiry, webhook signature and delays, payments 500, search reindex, login, CSV export, rate limiting, SLA |
 | Email | **Simulated** | Written to `data/sent-emails.jsonl`; nothing is sent |
 
 All logs and tenants are synthetic. No real customer data is used.
@@ -112,9 +113,10 @@ incident-triage-agent/
 │   ├── jira-mcp/
 │   ├── docs-mcp/
 │   └── email-mcp/
+├── docs/
+│   └── kb/                      # runbooks/, postmortems/, faq/ (Markdown + YAML frontmatter)
 ├── data/
-│   ├── tenants.json
-│   └── runbooks/
+│   └── tenants.json
 ├── scripts/                     # generate-logs, seed-elk, seed-jira
 ├── eval/
 │   └── incidents/               # benchmark scenarios + expected results
@@ -135,9 +137,9 @@ TypeScript · Node.js · `@modelcontextprotocol/sdk` · Zod · Express · Elasti
 
 | Stage | Built with bootcamp lesson | Status |
 |---|---|---|
-| MCP fundamentals | 1–5 | ⬜ |
-| Jira-MCP | 6 (ticket server) | ⬜ |
-| Docs-MCP | 7 (knowledge base server) | ⬜ |
+| MCP fundamentals | 1–5 | ✅ |
+| Jira-MCP | 6 (ticket server) | ✅ |
+| Docs-MCP | 7 (knowledge base server) | ✅ |
 | Log-MCP: PII masking, tenant isolation | 8 (CRM server, PII rules) | ⬜ |
 | Log-MCP: ELK + OCI mock routing, correlation | extension | ⬜ |
 | Email-MCP | 9 (email server) | ⬜ |
@@ -150,4 +152,4 @@ TypeScript · Node.js · `@modelcontextprotocol/sdk` · Zod · Express · Elasti
 
 ## Setup
 
-Setup instructions will be added as each server is built. Secrets go in `.env`, which is never committed. Use `.env.example` as a template.
+Each server has its own README with setup steps: [Jira-MCP](servers/jira-mcp/README.md), [Docs-MCP](servers/docs-mcp/README.md). Setup for the remaining servers will be added as they are built. Secrets go in `.env`, which is never committed. Use `.env.example` as a template.
