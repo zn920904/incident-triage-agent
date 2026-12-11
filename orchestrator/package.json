@@ -9,7 +9,8 @@
     "triage:single-tenant": "node triage.mjs --tenant tenant-a --service webhooks",
     "triage:platform": "node triage.mjs --tenant tenant-b --service payments-api",
     "triage:no-jira": "node triage.mjs --tenant tenant-a --service webhooks --without jira-mcp",
-    "test": "node --test"
+    "test": "node --test",
+    "triage:http": "node triage.mjs --http --tenant tenant-a --service webhooks"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2"

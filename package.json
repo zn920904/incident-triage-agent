@@ -1,0 +1,13 @@
+{
+  "name": "incident-triage-agent",
+  "private": true,
+  "description": "Repo-level scripts. Each server under servers/ is its own npm package.",
+  "type": "module",
+  "scripts": {
+    "sync-shared": "node scripts/sync-shared.mjs",
+    "check-shared": "node scripts/sync-shared.mjs --check"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

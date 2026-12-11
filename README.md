@@ -127,7 +127,8 @@ incident-triage-agent/
 │   ├── tenants.json
 │   ├── contacts.json            # allowed email recipients per tenant (synthetic)
 │   └── generated/               # synthetic logs + audit log (git-ignored)
-├── scripts/                     # generate-logs, seed-elk, seed-jira
+├── shared/                      # http-transport.ts: one source, copied into each server by scripts/sync-shared.mjs
+├── scripts/                     # sync-shared; planned: seed-elk, seed-jira
 ├── eval/
 │   └── incidents/               # benchmark scenarios + expected results
 ├── docker-compose.yml           # Elasticsearch (+ Kibana)
@@ -154,7 +155,7 @@ TypeScript · Node.js · `@modelcontextprotocol/sdk` · Zod · Express · Elasti
 | Log-MCP: ELK + OCI mock routing, correlation | extension | ⬜ |
 | Email-MCP | 9 (email server) | ✅ |
 | Triage workflow across all servers | 10 (orchestration) | ✅ |
-| Streamable HTTP + API-key auth | 11 | ⬜ |
+| Streamable HTTP + API-key auth | 11 | ✅ |
 | Caching, structured logging, tests | 12 | ⬜ |
 | Benchmark + results | 13 | ⬜ |
 
@@ -163,3 +164,16 @@ TypeScript · Node.js · `@modelcontextprotocol/sdk` · Zod · Express · Elasti
 ## Setup
 
 Each server has its own README with setup steps: [Log-MCP](servers/log-mcp/README.md), [Jira-MCP](servers/jira-mcp/README.md), [Docs-MCP](servers/docs-mcp/README.md), [Email-MCP](servers/email-mcp/README.md). Secrets go in `.env`, which is never committed. Use `.env.example` as a template.
+
+### Running over HTTP
+
+Every server has two entry points with the same tools: `dist/index.js` (stdio, for Claude Desktop) and `dist/http.js` (Streamable HTTP, for a shared deployment). Each HTTP server builds its state once, so all connected clients see the same Jira mock, the same email drafts and send limits.
+
+| Server | Start | Default port |
+|---|---|---|
+| Log-MCP | `MCP_API_KEY=… npm run start:http` | 3201 |
+| Docs-MCP | `MCP_API_KEY=… npm run start:http` | 3202 |
+| Jira-MCP | `MCP_API_KEY=… npm run start:http` (loads `.env`, live) or `start:http:mock` | 3203 |
+| Email-MCP | `MCP_API_KEY=… npm run start:http` | 3204 |
+
+The transport lives in [`shared/http-transport.ts`](shared/http-transport.ts) and is copied into each server (`npm run sync-shared` in the repo root; each server's tests fail if its copy differs). It binds to 127.0.0.1 and checks the Host header, requires `x-api-key` (compared in constant time) and refuses to start on a public host without one, caps sessions and closes idle ones, rate-limits before auth, and exits with code 1 when the port is taken. Optional settings: `HOST`, `PORT`, `ALLOWED_ORIGIN`, `MAX_SESSIONS`, `RATE_LIMIT_PER_MINUTE`, `SESSION_IDLE_MINUTES`. For anything beyond localhost, put a TLS-terminating reverse proxy in front.

@@ -1,27 +1,17 @@
-// Email-MCP entry point: load config, tenants and contacts, wire tools, connect over stdio.
+// Email-MCP stdio entry point (Claude Desktop starts this as a child process).
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { loadConfig } from "./config.js";
-import { Directory } from "./directory.js";
-import { Mailer, type AuditRecord } from "./mailer.js";
-import { JsonlFile, Outbox } from "./outbox.js";
-import { TEMPLATES } from "./templates.js";
-import { registerTools } from "./tools.js";
+import { NAME, VERSION, setup } from "./setup.js";
 
 async function main() {
-  const cfg = loadConfig();
-  const directory = new Directory(cfg.tenantsFile, cfg.contactsFile);
-  const mailer = new Mailer(directory, new Outbox(cfg.outboxFile), new JsonlFile<AuditRecord>(cfg.auditFile));
-
-  const server = new McpServer({ name: "email-mcp", version: "0.1.0" });
-  registerTools(server, mailer);
-
+  const { register, banner } = await setup();
+  const server = new McpServer({ name: NAME, version: VERSION });
+  register(server);
   await server.connect(new StdioServerTransport());
-  const { tenants, contacts } = directory.size;
-  process.stderr.write(`[email-mcp] ${TEMPLATES.length} templates, ${contacts} contacts across ${tenants} tenants; mock outbox ${cfg.outboxFile}\n`);
+  process.stderr.write(`[${NAME}] ${banner}\n`);
 }
 
 main().catch((err) => {
-  process.stderr.write(`[email-mcp] fatal: ${(err as Error).message}\n`);
+  process.stderr.write(`[${NAME}] fatal: ${(err as Error).message}\n`);
   process.exit(1);
 });

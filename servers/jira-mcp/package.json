@@ -6,16 +6,24 @@
     "build": "tsc",
     "start": "node --env-file-if-exists=.env dist/index.js",
     "inspect": "npx @modelcontextprotocol/inspector node --env-file-if-exists=.env dist/index.js",
-    "test": "tsc && node --test"
+    "test": "tsc && node --test",
+    "start:http": "node --env-file-if-exists=.env dist/http.js",
+    "inspect:http": "npx @modelcontextprotocol/inspector --transport http --server-url http://127.0.0.1:3203/mcp --header \"x-api-key: $MCP_API_KEY\"",
+    "start:http:mock": "node dist/http.js"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "cors": "^2.8.6",
+    "express": "^5.3.0",
+    "express-rate-limit": "^8.7.6",
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@types/cors": "^2.8.19",
+    "@types/express": "^5.0.6",
     "@types/node": "^26.6.11",
     "typescript": "^7.0.2"
   },

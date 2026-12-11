@@ -8,11 +8,15 @@
 //   node triage.mjs --tenant tenant-a --service webhooks
 //   node triage.mjs --tenant tenant-b --service payments-api
 //   node triage.mjs --tenant tenant-a --service webhooks --without jira-mcp
+//   node triage.mjs --http ...   (lesson 11: connect to the four servers already running over HTTP)
 //
-// Safety: Jira always runs in mock mode here (no JIRA_* variables are passed), and audit logs and the
+// Safety: in stdio mode Jira runs in mock mode (no JIRA_* variables are passed), and audit logs and the
 // outbox go to a temporary folder, so a demo run never touches real Jira or the project's data files.
+// In --http mode the servers were started separately, with their own settings: the run still stops
+// unless Jira reports mock mode, and audit lines go wherever those servers write them.
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport, getDefaultEnvironment } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -28,6 +32,10 @@ const SERVERS = {
   "jira-mcp": join(REPO, "servers", "jira-mcp", "dist", "index.js"),
   "email-mcp": join(REPO, "servers", "email-mcp", "dist", "index.js"),
 };
+// HTTP mode: default ports of each server's start:http; override with LOG_MCP_URL etc.
+// Each server has its own key, read from LOG_MCP_API_KEY, DOCS_MCP_API_KEY, JIRA_MCP_API_KEY, EMAIL_MCP_API_KEY.
+const HTTP_PORTS = { "log-mcp": 3201, "docs-mcp": 3202, "jira-mcp": 3203, "email-mcp": 3204 };
+const envName = (name, suffix) => `${name.toUpperCase().replace(/-/g, "_")}_${suffix}`; // "log-mcp" -> LOG_MCP_URL
 
 const { values: opts } = parseArgs({
   options: {
@@ -35,6 +43,7 @@ const { values: opts } = parseArgs({
     service: { type: "string", default: "webhooks" },
     since: { type: "string", default: "1440" }, // minutes to look back
     without: { type: "string", multiple: true, default: [] }, // simulate a missing server
+    http: { type: "boolean", default: false }, // connect over Streamable HTTP instead of starting child processes
   },
 });
 const sinceMinutes = Number(opts.since);
@@ -48,15 +57,28 @@ const env = {
   OUTBOX_FILE: join(scratch, "sent-emails.jsonl"),
 };
 const clients = {};
+const transports = {}; // kept so HTTP sessions can be ended with DELETE at the end
 for (const [name, entry] of Object.entries(SERVERS)) {
   if (opts.without.includes(name)) { console.log(`- ${name} left out (--without)`); continue; }
   const client = new Client({ name: "triage-orchestrator", version: "1.0.0" });
   try {
-    await client.connect(new StdioClientTransport({ command: process.execPath, args: [entry], cwd: scratch, env, stderr: "pipe" }));
+    let transport, via;
+    if (opts.http) {
+      const url = process.env[envName(name, "URL")] ?? `http://127.0.0.1:${HTTP_PORTS[name]}/mcp`;
+      const key = process.env[envName(name, "API_KEY")];
+      transport = new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers: key ? { "x-api-key": key } : {} } });
+      via = `HTTP ${url}`;
+    } else {
+      transport = new StdioClientTransport({ command: process.execPath, args: [entry], cwd: scratch, env, stderr: "pipe" });
+      via = "stdio";
+    }
+    const t0 = performance.now();
+    await client.connect(transport);
     clients[name] = client;
-    console.log(`✔ connected ${name}`);
+    transports[name] = transport;
+    console.log(`✔ connected ${name} via ${via} (${Math.round(performance.now() - t0)} ms)`);
   } catch (err) {
-    console.log(`✘ ${name} failed to start: ${err.message}`); // one failure does not stop the others
+    console.log(`✘ ${name} failed to ${opts.http ? "connect" : "start"}: ${err.message}`); // one failure does not stop the others
   }
 }
 
@@ -87,7 +109,12 @@ async function call(server, tool, args) {
   if (res.isError) return null;
   try { return JSON.parse(text); } catch { return text; }
 }
-async function closeAll() { for (const c of Object.values(clients)) await c.close(); }
+async function closeAll() {
+  for (const [name, c] of Object.entries(clients)) {
+    if (transports[name] instanceof StreamableHTTPClientTransport) await transports[name].terminateSession().catch(() => {}); // DELETE /mcp: close() alone leaves the server session open
+    await c.close();
+  }
+}
 
 // ── 4. Triage workflow ──
 const { tenant: tenantId, service } = opts;
@@ -159,5 +186,5 @@ if (!jiraKey) {
   }
 }
 
-console.log(`\nDone in ${step} tool calls. Jira key: ${jiraKey ?? "none"}. Nothing was sent. Scratch files: ${scratch}`);
+console.log(`\nDone in ${step} tool calls. Jira key: ${jiraKey ?? "none"}. Nothing was sent. ${opts.http ? "Over HTTP: audit lines are in each server's own data folder." : `Scratch files: ${scratch}`}`);
 await closeAll();

@@ -1,26 +1,17 @@
-// Jira-MCP entry point: load config, pick the live or mock client, wire tools and resources.
+// Jira-MCP stdio entry point (Claude Desktop starts this as a child process).
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { loadConfig } from "./config.js";
-import { HttpJiraClient } from "./jira/http-client.js";
-import { MockJiraClient } from "./jira/mock-client.js";
-import { registerTools } from "./tools.js";
-import { registerResources } from "./resources.js";
+import { NAME, VERSION, setup } from "./setup.js";
 
 async function main() {
-  const cfg = loadConfig(); // throws on half-configured env, so the server never starts in a confusing state
-  const jira = cfg.mode === "live" ? new HttpJiraClient(cfg) : new MockJiraClient(cfg.projectKey);
-
-  const server = new McpServer({ name: "jira-mcp", version: "0.1.0" });
-  registerTools(server, jira, cfg.projectKey);
-  registerResources(server, jira, cfg.projectKey);
-
+  const { register, banner } = await setup();
+  const server = new McpServer({ name: NAME, version: VERSION });
+  register(server);
   await server.connect(new StdioServerTransport());
-  const where = cfg.mode === "live" ? cfg.baseUrl : "in-memory mock data";
-  process.stderr.write(`[jira-mcp] running in ${cfg.mode} mode, project ${cfg.projectKey} (${where})\n`);
+  process.stderr.write(`[${NAME}] ${banner}\n`);
 }
 
 main().catch((err) => {
-  process.stderr.write(`[jira-mcp] fatal: ${(err as Error).message}\n`);
+  process.stderr.write(`[${NAME}] fatal: ${(err as Error).message}\n`);
   process.exit(1);
 });

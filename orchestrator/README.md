@@ -31,6 +31,14 @@ npm run triage:no-jira        # Jira-MCP left out: the other servers still work,
 npm test                  # unit tests for the classification rules
 ```
 
+Over HTTP (lesson 11): start the four servers with `npm run start:http` (Jira: `start:http:mock`), each with its own key, then
+
+```bash
+LOG_MCP_API_KEY=… DOCS_MCP_API_KEY=… JIRA_MCP_API_KEY=… EMAIL_MCP_API_KEY=… npm run triage:http
+```
+
+The servers keep their state between runs, so a second run finds the bug the first one filed and comments on it instead. A wrong key for one server leaves that server out, as `--without` does.
+
 Any tenant and service can be triaged: `node triage.mjs --tenant tenant-c --service reporting --since 4320`.
 
 ## Safety
