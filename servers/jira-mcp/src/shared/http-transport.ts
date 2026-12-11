@@ -10,6 +10,8 @@
 // - a session cap and idle cleanup (SDK clients do not send DELETE on close())
 // - rate limiting before auth, CORS off unless origins are listed, no X-Powered-By
 // - a clear error and exit code 1 when the port is taken (Express 5 passes listen errors to the success callback)
+// - named API keys (MCP_API_KEYS): the key's name becomes the caller identity that logs and audit records use
+// - /health runs the server's own dependency checks and answers 503 when one fails
 import { randomUUID, timingSafeEqual } from "node:crypto";
 import type { Server } from "node:http";
 import type { Express, NextFunction, Request, Response } from "express";
@@ -19,13 +21,15 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { createMcpExpressApp } from "@modelcontextprotocol/sdk/server/express.js";
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
+import { createLogger, type Logger } from "./observability.js";
 
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "::1"]);
 
 export interface HttpOptions {
   host: string; // listen address; 127.0.0.1 unless HOST is set
   port: number;
-  apiKey?: string; // unset = local development, allowed on loopback only
+  apiKey?: string; // single key, caller name "default"; unset (and no apiKeys) = local development, loopback only
+  apiKeys?: { name: string; key: string }[]; // named keys: each agent or person gets its own, so logs say who called
   allowedOrigins?: string[]; // browser origins for CORS; unset = no CORS headers
   maxSessions?: number; // open sessions at once (each holds an McpServer in memory)
   rateLimitPerMinute?: number; // HTTP requests per IP per minute, counted before auth
@@ -37,6 +41,25 @@ export interface ServerSpec {
   name: string; // e.g. "log-mcp"; the HTTP server reports `${name}-http`
   version: string;
   register: (server: McpServer) => void; // registers tools and resources on one session's server; state is captured by the caller
+  health?: () => Promise<HealthChecks> | HealthChecks; // dependency checks for /health; details must hold no customer data
+  logger?: Logger; // structured logger; defaults to JSON lines on stderr
+}
+
+export type HealthChecks = Record<string, { ok: boolean; detail?: string }>;
+
+const KEY_NAME = /^[A-Za-z0-9._-]{1,40}$/;
+// MCP_API_KEYS="alice=key1,triage-bot=key2". A malformed entry stops the server: a silently dropped key would lock someone out.
+export function parseApiKeys(raw: string | undefined): { name: string; key: string }[] {
+  if (!raw?.trim()) return [];
+  return raw.split(",").map((entry) => entry.trim()).filter(Boolean).map((entry) => {
+    const i = entry.indexOf("=");
+    const name = entry.slice(0, i).trim();
+    const key = entry.slice(i + 1).trim();
+    if (i < 1 || !KEY_NAME.test(name) || key.length < 8) {
+      throw new Error(`MCP_API_KEYS entries look like name=key, with a name of letters, digits, . _ - and a key of at least 8 characters (bad entry starts with "${entry.slice(0, Math.max(0, i)).slice(0, 20)}")`);
+    }
+    return { name, key };
+  });
 }
 
 export function httpOptionsFromEnv(defaultPort: number, env: NodeJS.ProcessEnv = process.env): HttpOptions {
@@ -45,6 +68,7 @@ export function httpOptionsFromEnv(defaultPort: number, env: NodeJS.ProcessEnv =
     host: env.HOST?.trim() || "127.0.0.1",
     port: num("PORT") ?? defaultPort,
     apiKey: env.MCP_API_KEY?.trim() || undefined,
+    apiKeys: parseApiKeys(env.MCP_API_KEYS),
     allowedOrigins: env.ALLOWED_ORIGIN?.split(",").map((s) => s.trim()).filter(Boolean),
     maxSessions: num("MAX_SESSIONS") ?? 100,
     rateLimitPerMinute: num("RATE_LIMIT_PER_MINUTE") ?? 200,
@@ -60,10 +84,13 @@ function sameKey(provided: string, expected: string): boolean {
 
 // Builds the Express app without listening, so tests can mount it on a random port
 export function createHttpApp(spec: ServerSpec, opts: HttpOptions) {
-  if (!opts.apiKey && !LOOPBACK.has(opts.host)) {
-    throw new Error(`MCP_API_KEY is required when HOST is ${opts.host}. Set a key, or bind to 127.0.0.1 for local development.`);
+  const keys = [...(opts.apiKeys ?? []), ...(opts.apiKey ? [{ name: "default", key: opts.apiKey }] : [])];
+  if (!keys.length && !LOOPBACK.has(opts.host)) {
+    throw new Error(`MCP_API_KEY or MCP_API_KEYS is required when HOST is ${opts.host}. Set a key, or bind to 127.0.0.1 for local development.`);
   }
-  const tag = `[${spec.name}-http]`;
+  if (new Set(keys.map((k) => k.name)).size !== keys.length) throw new Error("API key names must be unique");
+  const logger = spec.logger ?? createLogger({ server: spec.name });
+  const startedAt = Date.now();
 
   const app: Express = createMcpExpressApp({ host: opts.host }); // Host header validation on loopback + JSON body parser
   app.disable("x-powered-by");
@@ -73,14 +100,21 @@ export function createHttpApp(spec: ServerSpec, opts: HttpOptions) {
     exposedHeaders: ["mcp-session-id"], // browser clients must be able to read the session id
   }));
 
+  // Resolves the key to a caller name and hands it to the SDK as authInfo.clientId, where tool handlers read it.
+  // The key itself is never logged or passed on.
   function requireApiKey(req: Request, res: Response, next: NextFunction) {
-    if (!opts.apiKey) return next();
+    if (!keys.length) {
+      (req as Request & { auth?: unknown }).auth = { token: "", clientId: "local", scopes: [] };
+      return next();
+    }
     const provided = req.headers["x-api-key"];
-    if (typeof provided !== "string" || !sameKey(provided, opts.apiKey)) {
-      process.stderr.write(`${tag} 401 ${req.method} ${req.path} from ${req.ip}\n`); // never log the key
+    const match = typeof provided === "string" ? keys.find((k) => sameKey(provided, k.key)) : undefined;
+    if (!match) {
+      logger.warn("auth_rejected", { method: req.method, path: req.path, ip: req.ip });
       res.status(401).json({ error: "Unauthorized: invalid API key" }); // same answer for a missing and a wrong key
       return;
     }
+    (req as Request & { auth?: unknown }).auth = { token: "", clientId: match.name, scopes: [] };
     next();
   }
 
@@ -127,9 +161,26 @@ export function createHttpApp(spec: ServerSpec, opts: HttpOptions) {
     await transport.handleRequest(req, res, req.body);
   });
 
-  // Health check: no key needed, no data returned
-  app.get("/health", (_req, res) => {
-    res.json({ status: "ok", server: spec.name, sessions: sessions.size, auth: opts.apiKey ? "api-key" : "none (local dev)" });
+  // Health check: no key needed. Runs the server's dependency checks; any failure answers 503 so a load balancer stops
+  // sending traffic. A check that throws is reported as "check failed" without the error text.
+  app.get("/health", async (_req, res) => {
+    let checks: HealthChecks = {};
+    try {
+      checks = (await spec.health?.()) ?? {};
+    } catch (err) {
+      logger.error("health_check_error", { error: err instanceof Error ? err.message : String(err) });
+      checks = { health: { ok: false, detail: "check failed" } };
+    }
+    const healthy = Object.values(checks).every((c) => c.ok);
+    res.status(healthy ? 200 : 503).json({
+      status: healthy ? "healthy" : "degraded",
+      server: spec.name,
+      uptime_seconds: Math.round((Date.now() - startedAt) / 1000),
+      sessions: sessions.size,
+      auth: keys.length ? `api-key (${keys.length} key${keys.length === 1 ? "" : "s"})` : "none (local dev)",
+      checks,
+      timestamp: new Date().toISOString(),
+    });
   });
 
   async function closeAll() {
@@ -143,11 +194,12 @@ export function createHttpApp(spec: ServerSpec, opts: HttpOptions) {
 // Entry-point helper: listen, report clearly, exit 1 on startup errors, close sessions on Ctrl+C
 export function startHttpServer(spec: ServerSpec, opts: HttpOptions, banner = ""): Server {
   const tag = `[${spec.name}-http]`;
+  const logger = spec.logger ?? createLogger({ server: spec.name });
   let started: ReturnType<typeof createHttpApp>;
   try {
-    started = createHttpApp(spec, opts);
+    started = createHttpApp({ ...spec, logger }, opts);
   } catch (err) {
-    process.stderr.write(`${tag} ${(err as Error).message}\n`);
+    process.stderr.write(`${tag} ${(err as Error).message}\n`); // one plain line before exiting: easier to read than JSON here
     process.exit(1);
   }
 
@@ -157,8 +209,12 @@ export function startHttpServer(spec: ServerSpec, opts: HttpOptions, banner = ""
       process.stderr.write(`${tag} ${inUse ? `Port ${opts.port} is already in use (is another copy still running or shutting down?)` : err.message}\n`);
       process.exit(1);
     }
-    process.stderr.write(`${tag} listening on http://${opts.host}:${opts.port}/mcp; auth: ${opts.apiKey ? "x-api-key required" : "none (local development only)"}\n`);
-    if (banner) process.stderr.write(`${tag} ${banner}\n`);
+    const keyCount = (opts.apiKeys?.length ?? 0) + (opts.apiKey ? 1 : 0);
+    logger.info("server_started", {
+      transport: "http", url: `http://${opts.host}:${opts.port}/mcp`,
+      auth: keyCount ? `x-api-key required (${keyCount} key${keyCount === 1 ? "" : "s"})` : "none (local development only)", // names and keys are never logged
+      ...(banner ? { detail: banner } : {}),
+    });
   });
 
   const shutdown = async () => {

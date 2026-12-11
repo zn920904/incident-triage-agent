@@ -21,6 +21,10 @@ export async function setup() {
     register(server: McpServer) {
       registerTools(server, mailer);
     },
+    health: () => ({ // both files the send path depends on can be read; counts only, no addresses
+      directory: { ok: tenants > 0 && contacts > 0, detail: `${tenants} tenants, ${contacts} contacts` },
+      outbox: (() => { try { return { ok: true, detail: `${mailer.outbox.since(new Date(Date.now() - 3_600_000)).length} sent in the last hour` }; } catch { return { ok: false, detail: "unreadable" }; } })(),
+    }),
     banner: `${TEMPLATES.length} templates, ${contacts} contacts across ${tenants} tenants; mock outbox ${cfg.outboxFile}`,
   };
 }

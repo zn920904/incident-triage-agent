@@ -21,6 +21,7 @@ export async function setup() {
       registerTools(server, store);
       registerResources(server, store);
     },
+    health: () => ({ docs: { ok: store.size > 0, detail: `${store.size} documents indexed` } }),
     banner: `Loaded ${store.size} docs (${counts}) from ${cfg.docsDir}`,
   };
 }

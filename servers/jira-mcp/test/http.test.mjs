@@ -124,5 +124,5 @@ test("startup fails with exit code 1 on a busy port, and on a public host withou
   assert.doesNotMatch(busy.out, /listening on/);
   const open = await run({ HOST: "0.0.0.0", PORT: "0", MCP_API_KEY: "" });
   assert.equal(open.code, 1);
-  assert.match(open.out, /MCP_API_KEY is required/);
+  assert.match(open.out, /MCP_API_KEY or MCP_API_KEYS is required/);
 });

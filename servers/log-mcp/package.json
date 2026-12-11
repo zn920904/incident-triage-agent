@@ -6,10 +6,11 @@
     "build": "tsc",
     "start": "node dist/index.js",
     "generate": "node dist/generate.js",
-    "test": "tsc && node --test",
+    "test": "tsc && MCP_LOG_FILE=off node --test",
     "inspect": "npx @modelcontextprotocol/inspector node dist/index.js",
     "start:http": "node dist/http.js",
-    "inspect:http": "npx @modelcontextprotocol/inspector --transport http --server-url http://127.0.0.1:3201/mcp --header \"x-api-key: $MCP_API_KEY\""
+    "inspect:http": "npx @modelcontextprotocol/inspector --transport http --server-url http://127.0.0.1:3201/mcp --header \"x-api-key: $MCP_API_KEY\"",
+    "coverage": "tsc && MCP_LOG_FILE=off node --test --experimental-test-coverage --test-coverage-include='dist/**'"
   },
   "license": "ISC",
   "dependencies": {

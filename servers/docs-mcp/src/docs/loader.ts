@@ -5,13 +5,14 @@ import { basename, join, relative, sep } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 import { DOC_TYPES, SLUG, type Doc, type DocType } from "./types.js";
+import { logger } from "../runtime.js";
 
 const MAX_FILES = 500; // guard against pointing DOCS_DIR at a huge tree
 const MAX_BYTES = 200 * 1024; // skip unusually large files
 const MAX_DEPTH = 4;
 const FOLDER_TYPE: Record<string, DocType> = { runbooks: "runbook", postmortems: "postmortem", faq: "faq", faqs: "faq" };
 
-const warn = (msg: string) => process.stderr.write(`[docs-mcp] ${msg}\n`);
+const warn = (msg: string) => logger.warn("doc_skipped", { detail: msg });
 
 const list = z.array(z.union([z.string(), z.number()]).transform(String)).default([]);
 const Frontmatter = z.object({

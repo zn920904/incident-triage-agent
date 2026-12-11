@@ -3,6 +3,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { maskDeep, maskText, type Redactions } from "./pii.js";
+import { currentCaller } from "./shared/observability.js";
 import { TENANT_ID, type Level, type LogRecord, type LogSource } from "./sources/types.js";
 
 export interface Tenant { id: string; name: string; tier: string }
@@ -67,7 +68,8 @@ export class LogService {
   private audit(entry: Record<string, unknown>): void { // who asked what; never the log contents
     if (!this.auditFile) return;
     if (!existsSync(dirname(this.auditFile))) mkdirSync(dirname(this.auditFile), { recursive: true });
-    appendFileSync(this.auditFile, JSON.stringify({ timestamp: new Date().toISOString(), ...entry }) + "\n");
+    // caller = the API key name over HTTP, "stdio" locally; never a value the model supplied
+    appendFileSync(this.auditFile, JSON.stringify({ timestamp: new Date().toISOString(), caller: currentCaller(), ...entry }) + "\n");
   }
 
   private async emptyHint(tenantId: string, w: Window): Promise<string | undefined> {

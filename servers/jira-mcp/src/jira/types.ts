@@ -55,6 +55,7 @@ export interface JiraClient {
   getIssue(key: string): Promise<IssueDetail>;
   createBug(input: CreateBugInput): Promise<IssueSummary>;
   addComment(key: string, body: string): Promise<IssueComment>;
+  ping(): Promise<void>; // cheap authenticated call for health checks; throws JiraError when Jira is unreachable
 }
 
 // Typed error so tools can turn HTTP failures into clear, safe messages for the model

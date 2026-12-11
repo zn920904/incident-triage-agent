@@ -6,10 +6,11 @@
     "build": "tsc",
     "start": "node --env-file-if-exists=.env dist/index.js",
     "inspect": "npx @modelcontextprotocol/inspector node --env-file-if-exists=.env dist/index.js",
-    "test": "tsc && node --test",
+    "test": "tsc && MCP_LOG_FILE=off node --test",
     "start:http": "node --env-file-if-exists=.env dist/http.js",
     "inspect:http": "npx @modelcontextprotocol/inspector --transport http --server-url http://127.0.0.1:3203/mcp --header \"x-api-key: $MCP_API_KEY\"",
-    "start:http:mock": "node dist/http.js"
+    "start:http:mock": "node dist/http.js",
+    "coverage": "tsc && MCP_LOG_FILE=off node --test --experimental-test-coverage --test-coverage-include='dist/**'"
   },
   "keywords": [],
   "author": "",

@@ -1,6 +1,7 @@
 // Draft-then-confirm sending. A draft is rendered and validated once, shown to a human, and can be sent
 // at most once within 10 minutes. Sending goes to the mock outbox; every attempt is audited.
 import { randomBytes } from "node:crypto";
+import { currentCaller } from "./shared/observability.js";
 import { Directory, DirectoryError } from "./directory.js";
 import { JsonlFile, Outbox, type SentRecord } from "./outbox.js";
 import { maskText } from "./pii.js";
@@ -30,6 +31,7 @@ export interface Draft {
 
 // Audit lines keep the recipient's domain only, and every free-text field is masked
 export interface AuditRecord {
+  caller?: string; // who made the call: API key name, or "stdio"
   at: string;
   event: "draft" | "send" | "discarded" | "rejected";
   stage: "draft" | "send";
@@ -63,7 +65,8 @@ export class Mailer {
   ) {}
 
   private log(r: Omit<AuditRecord, "at">) {
-    this.audit.append({ at: this.now().toISOString(), ...r, reason: r.reason ? maskText(r.reason) : undefined });
+    // caller = the API key name over HTTP, "stdio" locally; never a value the model supplied
+    this.audit.append({ at: this.now().toISOString(), caller: currentCaller(), ...r, reason: r.reason ? maskText(r.reason) : undefined });
   }
 
   createDraft(input: DraftInput): Draft & { warnings: string[] } {

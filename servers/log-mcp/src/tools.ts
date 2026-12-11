@@ -1,19 +1,20 @@
 // MCP tools: search_logs and get_error_summary. Both are tenant-scoped and return masked text only.
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
+import { logger, runtime as defaultRuntime } from "./runtime.js";
+import type { ToolRuntime } from "./shared/observability.js";
 import { LogService, UnknownTenantError, resolveWindow } from "./logs.js";
 import { LEVELS, TENANT_ID, TenantRequiredError } from "./sources/types.js";
 
 const ok = (data: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] });
 const fail = (text: string) => ({ isError: true, content: [{ type: "text" as const, text }] });
-const log = (msg: string) => process.stderr.write(`[log-mcp] ${msg}\n`);
 
 async function guarded<T>(fn: () => Promise<T>) {
   try {
     return ok(await fn());
   } catch (err) {
     if (err instanceof UnknownTenantError || err instanceof TenantRequiredError) return fail(err.message);
-    log(`unexpected error: ${(err as Error).stack ?? err}`);
+    logger.error("unexpected_error", { error: (err as Error).message, stack: (err as Error).stack });
     return fail("Unexpected error while reading logs. See the server log for details.");
   }
 }
@@ -22,7 +23,9 @@ async function guarded<T>(fn: () => Promise<T>) {
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, openWorldHint: false } as const;
 const MASKING = "PII (emails, IPs, tokens, API keys, card numbers) is replaced with placeholders such as [EMAIL] before results are returned.";
 
-export function registerTools(server: McpServer, logs: LogService): void {
+// runtime can be injected by tests; production uses the default (rate limits, structured logs, caller identity)
+export function registerTools(server: McpServer, logs: LogService, runtime: ToolRuntime = defaultRuntime): void {
+  const { logged } = runtime;
   const tenantId = z.string().trim().toLowerCase().regex(TENANT_ID, "Tenant IDs look like tenant-a").describe("Tenant to query, e.g. tenant-a. Every query covers exactly one tenant.");
   const window = {
     sinceMinutes: z.number().int().min(1).max(10_080).default(1440).describe("Look back this many minutes from now (max 7 days). Ignored when from is set."),
@@ -48,8 +51,8 @@ export function registerTools(server: McpServer, logs: LogService): void {
         limit: z.number().int().min(1).max(100).default(20).describe("Maximum records to return (1-100)"),
       },
     },
-    async ({ sinceMinutes, from, to, ...p }) =>
-      guarded(() => logs.search({ ...p, window: resolveWindow({ sinceMinutes, from, to }) }))
+    logged("search_logs", async ({ sinceMinutes, from, to, ...p }) =>
+      guarded(() => logs.search({ ...p, window: resolveWindow({ sinceMinutes, from, to }) })))
   );
 
   // ── get_error_summary ─────────────────────────────────────────
@@ -64,7 +67,7 @@ export function registerTools(server: McpServer, logs: LogService): void {
         ...window,
       },
     },
-    async ({ tenantId, service, sinceMinutes, from, to }) =>
-      guarded(() => logs.errorSummary(tenantId, resolveWindow({ sinceMinutes, from, to }), service))
+    logged("get_error_summary", async ({ tenantId, service, sinceMinutes, from, to }) =>
+      guarded(() => logs.errorSummary(tenantId, resolveWindow({ sinceMinutes, from, to }), service)))
   );
 }

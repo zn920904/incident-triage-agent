@@ -69,7 +69,7 @@ Target: **18 tools, 7 resources.**
 - **SLA-based triage**: bug priority comes from tenant tier × impact (see `jira://sla-policy`).
 - **Runbook search with BM25F**: field-weighted ranking with IDF over runbooks, postmortems and FAQs; error codes such as `ERR-429` are indexed as whole tokens.
 - **Human-in-the-loop email**: draft → confirm → send, template-only, with typed variables, a per-tenant recipient allowlist, a PII guard on every value, and rate limiting to prevent unintended replies or escalations.
-- **Production hardening**: Streamable HTTP transport, API-key auth, Zod input validation, response caching, structured logging and unit tests.
+- **Production hardening**: Streamable HTTP transport, named API keys, Zod input validation, per-tool rate limits, response caching, structured logs without PII, dependency health checks and tests (see [Operations](#operations)).
 
 ---
 
@@ -155,7 +155,7 @@ TypeScript · Node.js · `@modelcontextprotocol/sdk` · Zod · Express · Elasti
 | Email-MCP: typed templates, human approval, send limits | ✅ |
 | Triage workflow across all servers | ✅ |
 | Streamable HTTP + API-key auth | ✅ |
-| Caching, structured logging, tests | ⬜ |
+| Structured logging, caching, caller identity, health checks | ✅ |
 | Benchmark + results | ⬜ |
 
 ---
@@ -176,3 +176,28 @@ Every server has two entry points with the same tools: `dist/index.js` (stdio, f
 | Email-MCP | `MCP_API_KEY=… npm run start:http` | 3204 |
 
 The transport lives in [`shared/http-transport.ts`](shared/http-transport.ts) and is copied into each server (`npm run sync-shared` in the repo root; each server's tests fail if its copy differs). It binds to 127.0.0.1 and checks the Host header, requires `x-api-key` (compared in constant time) and refuses to start on a public host without one, caps sessions and closes idle ones, rate-limits before auth, and exits with code 1 when the port is taken. Optional settings: `HOST`, `PORT`, `ALLOWED_ORIGIN`, `MAX_SESSIONS`, `RATE_LIMIT_PER_MINUTE`, `SESSION_IDLE_MINUTES`. For anything beyond localhost, put a TLS-terminating reverse proxy in front.
+
+### Operations
+
+The production plumbing lives in [`shared/observability.ts`](shared/observability.ts), synced into every server like the transport.
+
+**Structured logs.** Every server writes one JSON object per line to stderr and to `data/generated/logs/<server>.log` (git-ignored; `MCP_LOG_FILE` changes the path, `off` disables the file, `LOG_LEVEL` sets the level). Each tool call logs a start line and a success, failure or error line with the duration and the caller. Arguments are logged by name, but only identifiers keep their value (`tenant-a`, `INC-7`, `DFT-1A2B3C4D`, numbers, enum filters); free text such as search queries, email addresses, comment and email bodies is logged as `(hidden)`. Tool results are never logged. Over stdio, stdout carries nothing but MCP messages.
+
+**Caller identity.** Over HTTP, give each agent or person its own key with `MCP_API_KEYS="triage-bot=…,alice=…"` (or a single `MCP_API_KEY`, logged as `default`). The key's name becomes the caller in the server log and in the Log-MCP and Email-MCP audit files. Over stdio the caller is `stdio`. The caller is never taken from a tool argument, because a client can put any value there.
+
+**Rate limits and caches.**
+
+| Server | Per-tool limit (calls per minute, per caller) | Cache |
+|---|---|---|
+| Log-MCP | 30 | none: windows are relative to now, so results change minute to minute |
+| Docs-MCP | 30 | `search_docs`, 5 min (`DOCS_SEARCH_CACHE_TTL_MS`); documents only change on restart |
+| Jira-MCP | 30 reads, 10 writes (`JIRA_WRITES_PER_MINUTE`) for `create_bug` and `add_comment` | `get_issue`, 30 s (`JIRA_ISSUE_CACHE_TTL_MS`); `add_comment` drops the entry |
+| Email-MCP | 30, `draft_email` 10 (`EMAIL_DRAFTS_PER_MINUTE`) | none; sends keep their own per-recipient and per-tenant hourly limits |
+
+`TOOL_RATE_LIMIT_PER_MINUTE` changes the default. A limited call returns `{"error":"rate_limited"}` with the seconds to wait. Cached results carry `cached: true`.
+
+**Health.** `GET /health` (no key needed) runs each server's dependency checks and answers 503 with `"status":"degraded"` when one fails: Log-MCP reads its log source, Docs-MCP counts indexed documents, Jira-MCP pings Jira (`GET /myself` in live mode, at most every 30 s), Email-MCP reads the contact directory and the outbox. Responses hold counts only, never customer data, key names or keys.
+
+**Failures.** Every setting is validated at start-up; a bad value prints one line and exits with code 1. An unexpected exception inside a tool returns `{"error":"internal_error"}` to the model while the original message goes to the log. Exceptions outside a tool (start-up, timers, unhandled promise rejections) are logged before the process exits.
+
+**Coverage.** `npm run coverage` in any server uses Node's built-in coverage, which also measures the stdio server processes the tests start. `tools.js`: Log-MCP 100%, Email-MCP 100%, Jira-MCP 98.5%, Docs-MCP 93.9% (lines).

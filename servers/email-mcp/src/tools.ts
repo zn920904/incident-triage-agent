@@ -2,20 +2,21 @@
 // draft_email renders and validates, a human approves, then send_email delivers to the mock outbox.
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
+import { logger, runtime as defaultRuntime } from "./runtime.js";
+import type { ToolRuntime } from "./shared/observability.js";
 import { DirectoryError } from "./directory.js";
 import { EmailError, Mailer } from "./mailer.js";
 import { TEMPLATES, describeTemplates } from "./templates.js";
 
 const ok = (data: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] });
 const fail = (text: string) => ({ isError: true, content: [{ type: "text" as const, text }] });
-const log = (msg: string) => process.stderr.write(`[email-mcp] ${msg}\n`);
 
 function guarded<T>(fn: () => T) {
   try {
     return ok(fn());
   } catch (err) {
     if (err instanceof EmailError || err instanceof DirectoryError) return fail(err.message);
-    log(`unexpected error: ${(err as Error).stack ?? err}`);
+    logger.error("unexpected_error", { error: (err as Error).message, stack: (err as Error).stack });
     return fail("Unexpected error in the email server. See the server log for details.");
   }
 }
@@ -23,7 +24,9 @@ function guarded<T>(fn: () => T) {
 const CONTENT_RULES =
   "Use only facts confirmed during triage. Never copy raw log lines, request IDs, IPs, tokens or masked placeholders such as [EMAIL]; values containing PII are rejected.";
 
-export function registerTools(server: McpServer, mailer: Mailer): void {
+// runtime can be injected by tests; production uses the default (rate limits, structured logs, caller identity)
+export function registerTools(server: McpServer, mailer: Mailer, runtime: ToolRuntime = defaultRuntime): void {
+  const { logged } = runtime;
   // ── list_templates ────────────────────────────────────────────
   server.registerTool(
     "list_templates",
@@ -32,7 +35,7 @@ export function registerTools(server: McpServer, mailer: Mailer): void {
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       inputSchema: {},
     },
-    async () => guarded(() => ({ templates: describeTemplates() }))
+    logged("list_templates", async () => guarded(() => ({ templates: describeTemplates() })))
   );
 
   const tenantId = z.string().trim().toLowerCase().regex(/^tenant-[a-z0-9]+$/, "Tenant IDs look like tenant-a").describe("Tenant the incident belongs to, e.g. tenant-a");
@@ -45,7 +48,7 @@ export function registerTools(server: McpServer, mailer: Mailer): void {
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       inputSchema: { tenantId },
     },
-    async ({ tenantId }) => guarded(() => mailer.directory.contacts(tenantId))
+    logged("list_contacts", async ({ tenantId }) => guarded(() => mailer.directory.contacts(tenantId)))
   );
 
   // ── draft_email ───────────────────────────────────────────────
@@ -69,7 +72,7 @@ export function registerTools(server: McpServer, mailer: Mailer): void {
           .describe("Template variables by name, all as strings, e.g. {\"jiraKey\": \"INC-7\", \"nextUpdateHours\": \"4\"}"),
       },
     },
-    async (input) =>
+    logged("draft_email", async (input) =>
       guarded(() => {
         const d = mailer.createDraft(input);
         return {
@@ -83,7 +86,7 @@ export function registerTools(server: McpServer, mailer: Mailer): void {
           warnings: d.warnings,
           next: "Show this draft to the user. Call send_email with confirmSend: true only after they explicitly approve it.",
         };
-      })
+      }))
   );
 
   // ── send_email ────────────────────────────────────────────────
@@ -100,14 +103,14 @@ export function registerTools(server: McpServer, mailer: Mailer): void {
         confirmSend: z.boolean().describe("Must be true: the user approved this draft. Use discard_draft to cancel."),
       },
     },
-    async ({ draftId, confirmSend }) =>
+    logged("send_email", async ({ draftId, confirmSend }) =>
       guarded(() => {
         if (!confirmSend) {
           throw new EmailError("Nothing was sent: confirmSend must be true. To cancel, call discard_draft instead (or do nothing; the draft expires).");
         }
         const r = mailer.send(draftId);
         return { status: "sent (mock delivery)", messageId: r.messageId, sentAt: r.sentAt, to: r.to, subject: r.subject, jiraKey: r.jiraKey };
-      })
+      }))
   );
 
   // ── discard_draft ─────────────────────────────────────────────
@@ -121,11 +124,11 @@ export function registerTools(server: McpServer, mailer: Mailer): void {
         draftId: z.string().trim().regex(/^DFT-[0-9A-Fa-f]{8}$/, "Draft IDs look like DFT-1A2B3C4D").describe("Draft ID returned by draft_email"),
       },
     },
-    async ({ draftId }) =>
+    logged("discard_draft", async ({ draftId }) =>
       guarded(() => {
         const r = mailer.discard(draftId);
         return { ...r, note: r.discarded ? "Draft discarded. Nothing was sent." : "No active draft with this ID (already sent, discarded or expired). Nothing was sent." };
-      })
+      }))
   );
 
   // ── email://templates ─────────────────────────────────────────

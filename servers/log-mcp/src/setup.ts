@@ -22,6 +22,10 @@ export async function setup() {
       registerTools(server, logs);
       registerResources(server, logs);
     },
+    health: async () => { // the source answers and still holds records; counts only, no log content
+      const now = await source.stats();
+      return { log_source: { ok: now.records > 0, detail: `${now.records} records, ${now.tenants.length} tenants` } };
+    },
     banner: `${s.records} log records for ${s.tenants.length} tenants (${s.oldest} .. ${s.newest}) from ${cfg.logFile}`,
   };
 }

@@ -4,12 +4,13 @@
 import type { LiveConfig } from "../config.js";
 import { adfToPlain, textToAdf } from "./adf.js";
 import { buildJql } from "./jql.js";
+import { logger } from "../runtime.js";
 import { JiraError, type CreateBugInput, type IssueComment, type IssueDetail, type IssueSummary, type JiraClient, type SearchParams } from "./types.js";
 
 const TIMEOUT_MS = 10_000; // fail fast instead of hanging the MCP call
 const MAX_COMMENTS = 10; // keep get_issue responses small
 const SUMMARY_FIELDS = ["summary", "issuetype", "status", "priority", "labels", "created", "updated"];
-const log = (msg: string) => process.stderr.write(`[jira-mcp] ${msg}\n`); // stderr only: stdout is the MCP channel
+const log = (msg: string) => logger.warn("jira_request_failed", { detail: msg }); // the path and status only, never the auth header
 
 type RawIssue = { key: string; fields: Record<string, any> };
 
@@ -91,6 +92,10 @@ export class HttpJiraClient implements JiraClient {
       fields: SUMMARY_FIELDS,
     });
     return { issues: (data.issues ?? []).map((i) => this.toSummary(i)), jql };
+  }
+
+  async ping(): Promise<void> { // GET /myself: proves the URL and credentials work; the response is discarded
+    await this.request("GET", "/myself");
   }
 
   async getIssue(key: string): Promise<IssueDetail> {

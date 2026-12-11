@@ -46,6 +46,8 @@ export class MockJiraClient implements JiraClient {
     return { issues: matches.slice(0, p.maxResults).map((i) => this.summaryOf(i)), jql: buildJql(this.projectKey, p) };
   }
 
+  async ping(): Promise<void> {} // always reachable
+
   async getIssue(key: string) {
     const issue = this.issues.get(key);
     if (!issue) throw new JiraError(`Issue ${key} does not exist or you do not have permission to see it.`, "not_found");

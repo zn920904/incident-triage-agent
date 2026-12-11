@@ -4,7 +4,9 @@ import { basename } from "node:path";
 import { readFileSync } from "node:fs";
 import { LEVELS, TENANT_ID, TenantRequiredError, levelRank, type LogQuery, type LogRecord, type LogSource } from "./types.js";
 
-const warn = (msg: string) => process.stderr.write(`[log-mcp] ${msg}\n`);
+import { logger } from "../runtime.js";
+
+const warn = (msg: string) => logger.warn("log_source_warning", { detail: msg });
 
 function isRecord(v: unknown): v is LogRecord {
   const r = v as LogRecord;
