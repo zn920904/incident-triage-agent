@@ -34,7 +34,7 @@ export function registerTools(server: McpServer, jira: JiraClient, projectKey: s
   server.registerTool(
     "search_issues",
     {
-      description: `Search issues in Jira project ${projectKey}, newest first. Combine free text with optional filters. Use before create_bug to check whether the problem is already tracked.`,
+      description: `Find existing bugs, tickets or incidents in Jira project ${projectKey}, newest first, e.g. by error code and service ("webhook 502") or by tenant label (tenant-a). Combine free text with optional filters. Use before create_bug to check whether the problem is already tracked.`,
       annotations: { readOnlyHint: true, openWorldHint: true },
       inputSchema: {
         text: z.string().max(200).optional().describe("Free-text search over summary, description and comments, e.g. 'payment 500'"),
@@ -91,7 +91,7 @@ export function registerTools(server: McpServer, jira: JiraClient, projectKey: s
     "create_bug",
     {
       description:
-        "Create a Bug in Jira. Priority comes from an explicit priority, or from the SLA policy (see get_sla_targets) when tenantTier and impact are given, otherwise Medium. The result includes the applied SLA targets. Refuses to create a duplicate of an unresolved bug with the same summary unless allowDuplicate is true.",
+        "File a new Bug (ticket) for an incident in Jira. Search with search_issues first. Priority comes from an explicit priority, or from the SLA policy (see get_sla_targets) when tenantTier and impact are given, otherwise Medium. The result includes the applied SLA targets. Refuses to create a duplicate of an unresolved bug with the same summary unless allowDuplicate is true.",
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
       inputSchema: {
         summary: z.string().trim().min(5).max(255).describe("One-line summary, e.g. 'Webhook deliveries fail with 502 for tenant-a'"),
@@ -119,7 +119,11 @@ export function registerTools(server: McpServer, jira: JiraClient, projectKey: s
           if (dup) throw new JiraError(`An unresolved bug with this summary already exists: ${dup.key} (${dup.status}, ${dup.url}). Use add_comment on it, or set allowDuplicate to true.`, "bad_request");
         }
         const created = await jira.createBug({ summary, description, environment, priority: finalPriority, labels });
-        return { mode: jira.mode, created, prioritySource, ...(sla ? { sla } : {}) };
+        return {
+          mode: jira.mode, created, prioritySource, ...(sla ? { sla } : {}),
+          // Mock issues live in memory: say so, so the agent does not cite a key that vanishes after a restart
+          ...(jira.mode === "mock" ? { persistence: "Mock mode: this issue exists only until the Jira-MCP server restarts." } : {}),
+        };
       });
     }
   );

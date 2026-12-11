@@ -46,6 +46,8 @@ flowchart TB
 6. **Escalate**: for platform regressions, create a Jira bug whose priority comes from the SLA policy (Jira-MCP).
 7. **Reply**: draft the customer email, a human approves it, then it is sent (Email-MCP).
 
+The [triage orchestrator](orchestrator/README.md) runs these steps as a script against all four servers (`npm run triage:single-tenant`, `npm run triage:platform`), and [TRIAGE_PROMPT.md](orchestrator/TRIAGE_PROMPT.md) has the matching Claude Desktop scenarios.
+
 ---
 
 ## MCP servers
@@ -83,7 +85,7 @@ Target: **18 tools, 7 resources.**
 | Customer contacts | Synthetic (`data/contacts.json`) | Allowed email recipients per tenant |
 | Email | **Simulated** | Written to `data/generated/sent-emails.jsonl`; nothing is sent |
 
-All logs and tenants are synthetic. No real customer data is used.
+All logs and tenants are synthetic. No real customer data is used. The simulated platform runs six services (webhooks, payments-api, auth, reporting, search, delivery-queue); the agent reads their logs and never processes payments.
 
 ---
 
@@ -115,6 +117,10 @@ incident-triage-agent/
 │   ├── jira-mcp/
 │   ├── docs-mcp/
 │   └── email-mcp/
+├── orchestrator/                # scripted MCP host: full triage workflow across the four servers
+│   ├── triage.mjs
+│   ├── lib/classify.mjs         # single-tenant vs platform, impact from failure rate
+│   └── TRIAGE_PROMPT.md         # Claude Desktop scenarios
 ├── docs/
 │   └── kb/                      # runbooks/, postmortems/, faq/ (Markdown + YAML frontmatter)
 ├── data/
@@ -147,7 +153,7 @@ TypeScript · Node.js · `@modelcontextprotocol/sdk` · Zod · Express · Elasti
 | Log-MCP: PII masking, tenant isolation | 8 (CRM server, PII rules) | ✅ |
 | Log-MCP: ELK + OCI mock routing, correlation | extension | ⬜ |
 | Email-MCP | 9 (email server) | ✅ |
-| Triage workflow across all servers | 10 (orchestration) | ⬜ |
+| Triage workflow across all servers | 10 (orchestration) | ✅ |
 | Streamable HTTP + API-key auth | 11 | ⬜ |
 | Caching, structured logging, tests | 12 | ⬜ |
 | Benchmark + results | 13 | ⬜ |

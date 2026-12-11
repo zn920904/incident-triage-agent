@@ -87,7 +87,7 @@ export const TEMPLATES: Template[] = [
     useWhen: "Triage classified the failure as client-side (expired certificate, wrong URL, bad signature secret).",
     subject: "[{{jiraKey}}] Action needed on your side",
     body:
-      "Hi {{contactName}},\n\nWe investigated incident {{jiraKey}}. The cause is in your configuration rather than in our platform.\n\n" +
+      "Hi {{contactName}},\n\nWe investigated incident {{jiraKey}}. Our checks point to your configuration rather than to our platform.\n\n" +
       "What we found: {{finding}}\nWhat to do: {{action}}\n\n" +
       `Once the change is in place, reply to this email and we will confirm from our side.\n\n${SIGNATURE}`,
     variables: {

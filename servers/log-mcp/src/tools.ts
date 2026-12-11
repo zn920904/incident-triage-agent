@@ -56,7 +56,7 @@ export function registerTools(server: McpServer, logs: LogService): void {
   server.registerTool(
     "get_error_summary",
     {
-      description: `Summarize one tenant's errors in a time window: total and error counts, error rate, and groups by service + HTTP status + error code with first/last seen, top routes, a sample message and request IDs. Each group includes docsQuery, a ready-made query for the runbook search. Also returns the tenant's support tier. One tenant per call: to check whether an issue is tenant-specific or platform-wide, call it once for each tenant listed in logs://sources (tenant-a to tenant-d). ${MASKING}`,
+      description: `Start here when a customer reports an incident or failing requests. Summarize one tenant's errors in a time window: total and error counts, error rate, and groups by service + HTTP status + error code with first/last seen, lastSeenMinutesAgo, top routes, a sample message and request IDs. Each group includes docsQuery, a ready-made query for the runbook search. Also returns the tenant's support tier. Use lastSeenMinutesAgo to tell whether a failure is still happening: if the latest error is hours old, say it stopped (or that recent logs are missing), not that it is ongoing. One tenant per call: to check whether an issue is tenant-specific or platform-wide, call it once for each tenant listed in logs://sources (tenant-a to tenant-d). ${MASKING}`,
       annotations: READ_ONLY,
       inputSchema: {
         tenantId,

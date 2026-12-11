@@ -130,6 +130,8 @@ export class LogService {
       count: g.count,
       firstSeen: g.firstSeen,
       lastSeen: g.lastSeen,
+      // Computed here so the model does not subtract timestamps itself (it gets this wrong)
+      lastSeenMinutesAgo: Math.max(0, Math.round((Date.now() - Date.parse(g.lastSeen)) / 60_000)),
       topRoutes: [...g.routes.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([route, count]) => ({ route, count })),
       sampleMessage: maskText(g.sample.message, redactions),
       sampleRequestIds: g.requestIds,

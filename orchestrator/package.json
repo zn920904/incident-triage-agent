@@ -1,0 +1,20 @@
+{
+  "name": "triage-orchestrator",
+  "version": "1.0.0",
+  "description": "Scripted MCP host that runs the incident triage workflow across Log-MCP, Docs-MCP, Jira-MCP and Email-MCP.",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "triage": "node triage.mjs",
+    "triage:single-tenant": "node triage.mjs --tenant tenant-a --service webhooks",
+    "triage:platform": "node triage.mjs --tenant tenant-b --service payments-api",
+    "triage:no-jira": "node triage.mjs --tenant tenant-a --service webhooks --without jira-mcp",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

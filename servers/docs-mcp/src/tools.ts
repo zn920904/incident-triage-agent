@@ -18,7 +18,7 @@ export function registerTools(server: McpServer, store: DocStore): void {
   server.registerTool(
     "search_docs",
     {
-      description: `Search runbooks, postmortems and FAQs with BM25F ranking (title, error codes, tags, services, summary, body). Put error codes and symptoms in the query, e.g. "webhook 502 bad gateway". Returns summaries; call get_doc for the full text. ${DATA_NOTE}`,
+      description: `Find the runbook or troubleshooting steps for an error or incident. Searches runbooks, postmortems and FAQs with BM25F ranking (title, error codes, tags, services, summary, body). Put error codes and symptoms in the query, e.g. "webhook 502 bad gateway". Returns summaries; call get_doc for the full text. ${DATA_NOTE}`,
       annotations: READ_ONLY,
       inputSchema: {
         query: z.string().trim().min(1).max(200).describe("Symptoms, error codes or keywords"),

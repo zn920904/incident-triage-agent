@@ -87,6 +87,8 @@ test("error summary groups by service + status + code and suggests a docs query"
   const s = await logs.errorSummary("tenant-a", last(1440));
   assert.deepEqual([s.groups[0].service, s.groups[0].status, s.groups[0].errorCode, s.groups[0].count], ["webhooks", 502, "502", 60]);
   assert.equal(s.groups[0].docsQuery, "webhooks 502");
+  const age = Math.round((Date.now() - Date.parse(s.groups[0].lastSeen)) / 60_000); // server-computed age matches the timestamp
+  assert.ok(Math.abs(s.groups[0].lastSeenMinutesAgo - age) <= 1);
   assert.ok(s.groups.some((g) => g.service === "auth" && g.status === 504 && g.count === 20));
   assert.ok(s.errorRate > 0 && s.errorRate < 100);
   assertNoPii(s);

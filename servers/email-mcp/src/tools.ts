@@ -41,7 +41,7 @@ export function registerTools(server: McpServer, mailer: Mailer): void {
   server.registerTool(
     "list_contacts",
     {
-      description: "List the people who may receive incident emails for one tenant (name, email, role) and the tenant's support tier. Call this to find the recipient's address before draft_email; never guess an address.",
+      description: "List a tenant's customer contacts: the people who may receive incident emails for one tenant (name, email, role) and the tenant's support tier. Call this to find the recipient's address before draft_email; never guess an address.",
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       inputSchema: { tenantId },
     },
