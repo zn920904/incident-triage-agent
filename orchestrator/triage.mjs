@@ -1,4 +1,4 @@
-// Scripted MCP host for the incident triage workflow (bootcamp lesson 10).
+// Scripted MCP host for the incident triage workflow.
 // It starts the four servers as stdio child processes, as Claude Desktop does, and runs the
 // triage steps in a fixed order so each server's output feeds the next call:
 //   Log-MCP (scope, compare tenants) -> Docs-MCP (runbook) -> Jira-MCP (existing bug or new bug)
@@ -8,7 +8,7 @@
 //   node triage.mjs --tenant tenant-a --service webhooks
 //   node triage.mjs --tenant tenant-b --service payments-api
 //   node triage.mjs --tenant tenant-a --service webhooks --without jira-mcp
-//   node triage.mjs --http ...   (lesson 11: connect to the four servers already running over HTTP)
+//   node triage.mjs --http ...   (connect to the four servers already running over Streamable HTTP)
 //
 // Safety: in stdio mode Jira runs in mock mode (no JIRA_* variables are passed), and audit logs and the
 // outbox go to a temporary folder, so a demo run never touches real Jira or the project's data files.

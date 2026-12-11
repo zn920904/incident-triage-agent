@@ -31,7 +31,7 @@ npm run triage:no-jira        # Jira-MCP left out: the other servers still work,
 npm test                  # unit tests for the classification rules
 ```
 
-Over HTTP (lesson 11): start the four servers with `npm run start:http` (Jira: `start:http:mock`), each with its own key, then
+Over HTTP: start the four servers with `npm run start:http` (Jira: `start:http:mock`), each with its own key, then
 
 ```bash
 LOG_MCP_API_KEY=… DOCS_MCP_API_KEY=… JIRA_MCP_API_KEY=… EMAIL_MCP_API_KEY=… npm run triage:http
@@ -62,7 +62,7 @@ Any tenant and service can be triaged: `node triage.mjs --tenant tenant-c --serv
 
 Claude makes these decisions itself in Claude Desktop. The script makes the expected outcome explicit, so a Desktop run can be compared against it. See [TRIAGE_PROMPT.md](TRIAGE_PROMPT.md) for the Desktop scenarios.
 
-## What lesson 10 changed in the servers
+## What the Claude Desktop runs changed in the servers
 
 - **Tool descriptions are written to be found.** Claude Desktop can load tools on demand: the model searches the tool list first and can only choose a tool that the search returned. The first sentence of each entry-point tool now uses the words a request is likely to contain (incident, runbook, existing bug or ticket, customer contacts).
 - **The server does the date arithmetic.** `get_error_summary` returns `lastSeenMinutesAgo` for each group. In a Desktop run Claude read "errors from 00:49 to 17:13" as ongoing at 00:48 the next day; the age field and a line in the description stop a stale failure from being reported as current.

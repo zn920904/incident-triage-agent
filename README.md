@@ -8,7 +8,7 @@ An AI-powered B2B technical support and incident triage agent built on the **Mod
 - files an SLA-prioritized Jira bug
 - drafts a customer reply that is only sent after a human approves it
 
-> **Status:** in progress, built alongside the MCP Bootcamp ([mcp-tutorial](https://github.com/zn920904/mcp-tutorial)). The structure below is the target design and is updated as each part lands.
+> **Status:** in progress. The structure below is the target design and is updated as each part lands.
 
 ---
 
@@ -146,18 +146,17 @@ TypeScript · Node.js · `@modelcontextprotocol/sdk` · Zod · Express · Elasti
 
 ## Roadmap
 
-| Stage | Built with bootcamp lesson | Status |
-|---|---|---|
-| MCP fundamentals | 1–5 | ✅ |
-| Jira-MCP | 6 (ticket server) | ✅ |
-| Docs-MCP | 7 (knowledge base server) | ✅ |
-| Log-MCP: PII masking, tenant isolation | 8 (CRM server, PII rules) | ✅ |
-| Log-MCP: ELK + OCI mock routing, correlation | extension | ⬜ |
-| Email-MCP | 9 (email server) | ✅ |
-| Triage workflow across all servers | 10 (orchestration) | ✅ |
-| Streamable HTTP + API-key auth | 11 | ✅ |
-| Caching, structured logging, tests | 12 | ⬜ |
-| Benchmark + results | 13 | ⬜ |
+| Stage | Status |
+|---|---|
+| Jira-MCP: search, create, comment, SLA priority | ✅ |
+| Docs-MCP: BM25F runbook search | ✅ |
+| Log-MCP: PII masking, tenant isolation | ✅ |
+| Log-MCP: ELK + OCI mock routing, correlation | ⬜ |
+| Email-MCP: typed templates, human approval, send limits | ✅ |
+| Triage workflow across all servers | ✅ |
+| Streamable HTTP + API-key auth | ✅ |
+| Caching, structured logging, tests | ⬜ |
+| Benchmark + results | ⬜ |
 
 ---
 

@@ -45,7 +45,7 @@ test("filters narrow results and unknown words return nothing", () => {
   assert.deepEqual(top("zzqx"), []);
 });
 
-// ── regression: BM25F against the Lesson 7 term-frequency scorer ─
+// ── regression: BM25F against the earlier term-frequency scorer ─
 // Legacy scoring: title +5, tag +3, summary +2, body +1 per query term, with no IDF.
 // "api" appears in many docs, so the legacy scorer lets it outweigh the rare, meaningful term.
 const legacy = (q) =>
