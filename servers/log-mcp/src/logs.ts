@@ -154,6 +154,57 @@ export class LogService {
     };
   }
 
+  // All tenants in one call, ranked by error rate, plus failures seen in more than one tenant.
+  // A failure shared across tenants points to the platform; one tenant alone points to that tenant's setup.
+  async tenantRisk(window: Window, service?: string) {
+    const s = await this.source.stats();
+    const shared = new Map<string, { service: string; status?: number; errorCode?: string; tenants: Set<string>; count: number }>();
+    const tenants = [];
+    for (const t of this.tenants) {
+      const rows = await this.source.query({ tenantId: t.id, from: window.from, to: window.to, service });
+      const errors = rows.filter((r) => r.level === "error" || r.level === "warn" || (r.status ?? 0) >= 400);
+      const groups = new Map<string, { service: string; status?: number; errorCode?: string; count: number }>();
+      for (const r of errors) {
+        const key = `${r.service}|${r.status ?? ""}|${r.errorCode ?? ""}`;
+        const g = groups.get(key) ?? { service: r.service, status: r.status, errorCode: r.errorCode, count: 0 };
+        g.count++;
+        groups.set(key, g);
+        const sh = shared.get(key) ?? { service: r.service, status: r.status, errorCode: r.errorCode, tenants: new Set<string>(), count: 0 };
+        sh.tenants.add(t.id);
+        sh.count++;
+        shared.set(key, sh);
+      }
+      const top = [...groups.values()].sort((a, b) => b.count - a.count)[0];
+      tenants.push({
+        tenantId: t.id,
+        tier: t.tier,
+        totalRecords: rows.length,
+        errorRecords: errors.length,
+        errorRate: rows.length ? Math.round((errors.length / rows.length) * 1000) / 10 : 0, // percent, one decimal
+        serverErrors: errors.filter((r) => (r.status ?? 0) >= 500).length,
+        ...(top ? { topError: { service: top.service, ...(top.status ? { status: top.status } : {}), ...(top.errorCode ? { errorCode: top.errorCode } : {}), count: top.count } } : {}),
+        // rows are newest first, so errors[0] is the latest error
+        ...(errors.length ? { lastErrorMinutesAgo: Math.max(0, Math.round((Date.now() - Date.parse(errors[0].timestamp)) / 60_000)) } : {}),
+      });
+    }
+    tenants.sort((a, b) => b.errorRate - a.errorRate || b.errorRecords - a.errorRecords || a.tenantId.localeCompare(b.tenantId));
+    const sharedFailures = [...shared.values()]
+      .filter((g) => g.tenants.size > 1)
+      .sort((a, b) => b.tenants.size - a.tenants.size || b.count - a.count)
+      .map((g) => ({ service: g.service, ...(g.status ? { status: g.status } : {}), ...(g.errorCode ? { errorCode: g.errorCode } : {}), tenants: [...g.tenants].sort(), count: g.count }));
+    this.audit({ tool: "get_tenant_risk", filters: { service }, window, tenants: tenants.length }); // counts only, no log contents
+    const anyRows = tenants.some((t) => t.totalRecords > 0);
+    return {
+      as_of: s.newest ?? null, // newest record in the log source: the figures are no fresher than this
+      snapshot_at: new Date().toISOString(),
+      window: { from: window.from.toISOString(), to: window.to.toISOString() },
+      ranking: "error rate: warn/error records or HTTP status >= 400, as a percent of all records in the window",
+      tenants,
+      sharedFailures, // same service + status + error code in two or more tenants
+      ...(anyRows ? {} : { hint: s.newest ? `No logs in this window; the newest log in the source is ${s.newest}. Widen sinceMinutes or regenerate the sample logs.` : "The log source is empty." }),
+    };
+  }
+
   async sources() {
     const s = await this.source.stats();
     return {

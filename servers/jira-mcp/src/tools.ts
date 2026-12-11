@@ -1,4 +1,4 @@
-// MCP tools: search_issues, get_issue, get_sla_targets, create_bug, add_comment.
+// MCP tools: search_issues, get_issue, get_sla_targets, get_queue_health, create_bug, add_comment.
 // Inputs are validated with Zod; Jira failures become isError results with safe messages.
 
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -7,7 +7,7 @@ import { logger, runtime as defaultRuntime } from "./runtime.js";
 import { TTLCache, type ToolRuntime } from "./shared/observability.js";
 import { config } from "./runtime.js";
 import { JiraError, PRIORITIES, type JiraClient, type Priority } from "./jira/types.js";
-import { IMPACTS, IMPACT_DEFINITIONS, SLA_POLICY, TIERS, priorityFor } from "./sla.js";
+import { IMPACTS, IMPACT_DEFINITIONS, PRIORITY_TARGET_HOURS, SLA_POLICY, TIERS, priorityFor } from "./sla.js";
 
 const ok = (data: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] });
 const fail = (text: string) => ({ isError: true, content: [{ type: "text" as const, text }] });
@@ -100,6 +100,50 @@ export function registerTools(server: McpServer, jira: JiraClient, projectKey: s
       const rules = tiers.flatMap((t) => impacts.map((i) => ({ tenantTier: t, impact: i, ...SLA_POLICY[t][i] })));
       return ok({ rules, impactDefinitions: IMPACT_DEFINITIONS });
     })
+  );
+
+  // ── get_queue_health ──────────────────────────────────────────
+  server.registerTool(
+    "get_queue_health",
+    {
+      description: `Internal overview of the open incident queue in project ${projectKey}: unresolved issues by priority, which are past their resolution target and the oldest one. The target for a priority is the shortest resolutionHours the SLA policy gives it (see get_sla_targets). Use it for questions about the queue ("how is the backlog?", "what is overdue?"), not for a single incident. as_of is when Jira was read: say the figures are as of that time. For one tenant, pass its label (e.g. tenant-a).`,
+      annotations: { readOnlyHint: true, openWorldHint: true },
+      inputSchema: {
+        label: label.optional().describe("Only issues with this label, e.g. tenant-a"),
+      },
+    },
+    logged("get_queue_health", async ({ label: lbl }) =>
+      guarded(async () => {
+        const LIMIT = 100;
+        const { issues } = await jira.search({ unresolvedOnly: true, label: lbl, maxResults: LIMIT });
+        const now = Date.now();
+        const byPriority: Record<string, number> = Object.fromEntries(PRIORITIES.map((p) => [p, 0]));
+        const rows = issues.map((i) => {
+          const created = Date.parse(i.created);
+          const ageHours = Number.isNaN(created) ? null : Math.round(((now - created) / 3_600_000) * 10) / 10;
+          const targetHours = PRIORITY_TARGET_HOURS[i.priority as Priority] ?? null;
+          byPriority[i.priority ?? "None"] = (byPriority[i.priority ?? "None"] ?? 0) + 1;
+          return { key: i.key, summary: i.summary, priority: i.priority, status: i.status, ageHours, targetHours };
+        });
+        const overdue = rows
+          .filter((r) => r.ageHours !== null && r.targetHours !== null && r.ageHours > r.targetHours)
+          .sort((a, b) => (b.ageHours! - b.targetHours!) - (a.ageHours! - a.targetHours!));
+        // oldest by the exact creation time: ages are rounded to 0.1 h, so two issues minutes apart can tie
+        const oldestIssue = issues.filter((i) => !Number.isNaN(Date.parse(i.created))).sort((a, b) => Date.parse(a.created) - Date.parse(b.created))[0];
+        const oldest = oldestIssue && rows.find((r) => r.key === oldestIssue.key);
+        return {
+          mode: jira.mode,
+          as_of: new Date(now).toISOString(),
+          ...(lbl ? { label: lbl } : {}),
+          open_total: rows.length,
+          open_by_priority: byPriority,
+          past_target_count: overdue.length,
+          past_target: overdue,
+          ...(oldest ? { oldest_open: oldest } : {}),
+          target_hours: PRIORITY_TARGET_HOURS,
+          ...(issues.length === LIMIT ? { truncated: `Only the ${LIMIT} newest unresolved issues were counted.` } : {}),
+        };
+      }))
   );
 
   // ── create_bug ────────────────────────────────────────────────

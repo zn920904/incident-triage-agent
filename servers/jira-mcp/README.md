@@ -9,6 +9,7 @@ MCP server that lets Claude search, read, create and comment on Jira Cloud issue
 | `search_issues` | tool | Free text plus filters (status, priority, label, type, unresolved only). Returns the JQL it ran. |
 | `get_issue` | tool | Description, environment, assignee and latest comments as plain text |
 | `get_sla_targets` | tool | Priority and response/resolution targets for a tier and impact, plus impact definitions. Read-only, no Jira call. |
+| `get_queue_health` | tool | Unresolved issues by priority, issues past their resolution target (the strictest target the SLA policy gives that priority), the oldest open issue, `as_of`. Optional label filter. Read-only. |
 | `create_bug` | tool | Creates a Bug. Priority is explicit, or derived from tenant tier × impact via the SLA policy; the result includes the applied SLA targets. Refuses duplicates of open bugs with the same summary. |
 | `add_comment` | tool | Adds a comment to an existing issue |
 | `jira://sla-policy` | resource | Priority and response/resolution targets by tier × impact |

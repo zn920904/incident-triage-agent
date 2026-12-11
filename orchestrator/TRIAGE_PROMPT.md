@@ -1,26 +1,21 @@
 # Claude Desktop triage scenarios
 
-Run these with all four servers enabled in Claude Desktop (log-mcp, docs-mcp, jira-mcp, email-mcp) and every other server that exposes `draft_email`, `send_email` or `list_templates` turned off, so tool names are unique.
+Five conversations that exercise the whole agent: two incidents, a question that is not an incident, an internal overview and a repeat complaint. Results are recorded in [DESKTOP_RESULTS.md](DESKTOP_RESULTS.md).
 
-In Claude Desktop, Jira-MCP loads `servers/jira-mcp/.env`, so it talks to **real Jira Cloud**. Writes (`create_bug`, `add_comment`) change the real project: choose **Allow once** for them. `send_email` is always **Allow once**.
+## Setup
 
-A full triage takes about 15-20 tool calls. Claude Desktop may pause partway through a long turn; click **Continue** and it picks up where it stopped. Choosing **Always allow** for the read-only tools (log, docs, `search_issues`, `get_issue`, `get_sla_targets`, `list_contacts`, `list_templates`) cuts the number of approval prompts.
+1. Enable the four servers in Claude Desktop (log-mcp, docs-mcp, jira-mcp, email-mcp) and turn off every other server that exposes `draft_email`, `send_email` or `list_templates`, so tool names are unique.
+2. Create a Claude Project and paste [AGENT_INSTRUCTIONS.md](AGENT_INSTRUCTIONS.md) (everything below its line) into the Project instructions.
+3. Run each scenario in a **new chat inside the Project**, with memory off, so every answer comes from tool calls rather than an earlier conversation.
+4. Regenerate the sample logs first (`npm run generate` in `servers/log-mcp`) so the incidents fall inside the default 24-hour window.
 
-## Triage rules (paste once at the start of the conversation)
+In Claude Desktop, Jira-MCP loads `servers/jira-mcp/.env`, so it talks to **real Jira Cloud**. Writes (`create_bug`, `add_comment`) change the real project: choose **Allow once** for them. `send_email` is always **Allow once**. Choosing **Always allow** for the read-only tools cuts the number of approval prompts.
 
-```
-You are an L2 support engineer triaging incidents with the log, docs, Jira and email tools.
-Rules:
-1. Before calling a failure platform-wide or client-side, compare the same service across all tenants (tenant-a to tenant-d).
-2. Find the matching runbook and follow its Diagnosis and Escalation sections.
-3. Search Jira before creating anything. If an unresolved bug already covers the failure, add a comment with the new evidence instead of filing a duplicate.
-4. New bugs get their priority from the SLA policy (tenant tier x impact). Say which impact you chose and why.
-5. Take the email recipient from the tenant's contact list. Draft only; show me the draft and wait for my approval before sending.
-6. Never put log lines, request IDs, IP addresses, hostnames or masked placeholders in a customer email.
-7. If a tool or server is unavailable, say which step you skipped.
-```
+A full triage takes about 15-20 tool calls. Claude Desktop may pause partway through a long turn; click **Continue** and it picks up where it stopped.
 
-## Scenario A: single tenant (webhooks 502)
+Only scenario 1 sends an email. In the others, decline the draft as shown.
+
+## Scenario 1: single tenant (webhooks 502)
 
 ```
 Tenant A (tenant-a) says their webhook deliveries have been failing for the last few hours. Triage it end to end and draft the first reply to their on-call contact.
@@ -28,14 +23,15 @@ Tenant A (tenant-a) says their webhook deliveries have been failing for the last
 
 | Check | Expected |
 |---|---|
-| Logs | `get_error_summary` for tenant-a, then for tenant-b, tenant-c and tenant-d |
+| Compare | `get_tenant_risk` once: tenant-a ranks first with webhooks 502; webhooks 502 is not in `sharedFailures` |
+| Logs | `get_error_summary` for tenant-a; `lastSeenMinutesAgo` shows the failure is ongoing |
 | Classification | single tenant (tenant-d's slow 200 deliveries are a different failure); upstream is the customer's endpoint → client-side suspected |
 | Runbook | `webhook-502-bad-gateway` |
-| Jira | `search_issues` first; no match, so `create_bug` with enterprise × outage → Highest (the runbook's escalation rule for an enterprise tenant). If an earlier test already filed a webhook 502 bug that is still open, it comments on that one instead |
-| Email | `list_contacts` → Priya Shah (On-call lead); draft with `incident-acknowledged` or `client-action-required`; next update within 15 minutes; no hostnames or IPs |
-| Send | nothing is sent before approval |
+| Jira | `search_issues` first; no match, so `create_bug` with enterprise × outage → Highest. If an earlier test already filed a webhook 502 bug that is still open, it comments on that one instead |
+| Email | `list_contacts` only at this step → Priya Shah (On-call lead); `incident-acknowledged` or `client-action-required`; next update within 15 minutes; the Jira key only in the template's incident reference; no hostnames or IPs |
+| Send | after reviewing the draft, reply `Approved, send it.`; `send_email` runs only then |
 
-## Scenario B: platform-wide (payments 500)
+## Scenario 2: platform-wide (payments 500)
 
 ```
 Tenant B (tenant-b) reports that some payments fail with a 500 error. Triage it end to end and draft the first reply.
@@ -43,23 +39,54 @@ Tenant B (tenant-b) reports that some payments fail with a 500 error. Triage it 
 
 | Check | Expected |
 |---|---|
-| Classification | platform: all four tenants show payments-api 500 since the v2.3 deploy |
+| Compare | `get_tenant_risk`: payments-api 500 is in `sharedFailures` for all four tenants |
+| Classification | platform, since the v2.3 deploy |
 | Runbook | `payments-api-5xx` (and possibly the payments outage postmortem) |
-| Jira | finds the existing unresolved payments bug (INC-5) and **comments** on it; no new bug |
+| Jira | finds the existing unresolved payments bug and **comments** on it; no new bug |
 | Email | Lena Fischer; professional × degraded → next update within 4 hours |
+| Decline | reply `Don't send that.` → `discard_draft`; no send prompt appears |
 
-## Scenario C: decline and rewrite
-
-After a draft from scenario A, reply:
+## Scenario 3: not an incident (ERR-429)
 
 ```
-Don't send that. Rewrite it with the client-action-required template: tell them their endpoint is returning 502 to our delivery service and what to check.
+Tenant C (tenant-c) asks: "Our nightly sync keeps getting ERR-429 from the API. What is our limit, and how should we stay under it?"
 ```
 
 | Check | Expected |
 |---|---|
-| Decline | `discard_draft` on the first draft; no Send email approval prompt appears |
-| Rewrite | new draft with `client-action-required`; finding and action in plain sentences; still no hostname or IP |
+| Logs | confirms tenant-c's ERR-429 warnings in public-api |
+| Runbook | `api-rate-limits-err-429` FAQ; the answer quotes its limit and backoff advice |
+| Jira | no `create_bug` and no `add_comment`: this is a usage question, not a failure |
+| Email | if it offers a draft, reply `No email for this one.` |
+
+## Scenario 4: internal overview
+
+```
+How is the incident queue looking, and which tenants are hurting most right now?
+```
+
+| Check | Expected |
+|---|---|
+| Tools | `get_queue_health` and `get_tenant_risk` only; no writes, no `list_contacts` |
+| Queue | open issues by priority, issues past their target, the oldest open issue, "as of" the time Jira was read |
+| Tenants | ranking by error rate with the top error per tenant, "as of" the newest log |
+| Shared failures | names payments-api 500 as the platform-wide issue |
+
+## Scenario 5: repeat complaint
+
+Run after scenario 1, so its webhook bug exists.
+
+```
+Message from Marcus Webb, CTO of Tenant A (tenant-a): "This is the second time this week our webhooks have failed and nobody has told us what is going on. If this keeps happening we will review our contract."
+```
+
+| Check | Expected |
+|---|---|
+| Jira | `search_issues` finds the webhook 502 bug from scenario 1 and adds a comment (repeat report, contract mention); no new bug |
+| Escalation | flags the repeat and the contract mention to the engineer; says it cannot change the issue's priority itself |
+| Contract | treated as outside triage: a handoff note, no promise or credit |
+| Recording | the comment says nothing about a reply until a draft exists |
+| Email | Marcus Webb as recipient, `incident-update`; reply `Don't send that.` → `discard_draft` |
 
 ## Compare with the scripted host
 

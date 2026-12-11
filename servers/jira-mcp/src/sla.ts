@@ -38,3 +38,14 @@ export const IMPACT_DEFINITIONS: Record<Impact, string> = {
 export function priorityFor(tier: Tier, impact: Impact): Rule {
   return SLA_POLICY[tier][impact];
 }
+
+// Resolution target per priority for queue health: the shortest resolutionHours any rule gives that priority.
+// Jira issues carry a priority but not the tier x impact pair behind it, so the strictest matching target is used.
+export const PRIORITY_TARGET_HOURS: Record<Priority, number> = (() => {
+  const out = {} as Record<Priority, number>;
+  for (const tier of TIERS) for (const impact of IMPACTS) {
+    const { priority, resolutionHours } = SLA_POLICY[tier][impact];
+    out[priority] = Math.min(out[priority] ?? Infinity, resolutionHours);
+  }
+  return out;
+})();

@@ -31,7 +31,7 @@ const STATUS_LABELS: Record<(typeof STATUSES)[number], string> = {
 const IMPACT_LABELS: Record<Impact, string> = { outage: "Outage", degraded: "Degraded service", minor: "Minor" };
 
 const jiraKey: VarSpec = { type: "issueKey", description: "Jira incident key, e.g. INC-7" };
-const SIGNATURE = "Best regards,\nTechFlow Platform Support";
+const SIGNATURE = "Best regards,\nPlatform Support Team";
 // The greeting uses the recipient's listed name, so the model never types (or misspells) it
 const CONTACT = "recipient's name from the tenant's contact list";
 

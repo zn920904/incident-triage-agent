@@ -46,18 +46,18 @@ flowchart TB
 6. **Escalate**: for platform regressions, create a Jira bug whose priority comes from the SLA policy (Jira-MCP).
 7. **Reply**: draft the customer email, a human approves it, then it is sent (Email-MCP).
 
-The [triage orchestrator](orchestrator/README.md) runs these steps as a script against all four servers (`npm run triage:single-tenant`, `npm run triage:platform`), and [TRIAGE_PROMPT.md](orchestrator/TRIAGE_PROMPT.md) has the matching Claude Desktop scenarios.
+The [triage orchestrator](orchestrator/README.md) runs these steps as a script against all four servers (`npm run triage:single-tenant`, `npm run triage:platform`). In Claude Desktop, a Claude Project runs the same workflow with [AGENT_INSTRUCTIONS.md](orchestrator/AGENT_INSTRUCTIONS.md) as its instructions; [TRIAGE_PROMPT.md](orchestrator/TRIAGE_PROMPT.md) has five scenarios to run against it.
 
 ---
 
 ## MCP servers
 
-Target: **18 tools, 7 resources.**
+Target: **20 tools, 7 resources.**
 
 | Server | Tools | Resources |
 |---|---|---|
-| **Log-MCP** (phase 1 ✅) | `search_logs`, `get_error_summary` ✅; `correlate_request`, `classify_failure` (with ELK) | `logs://tenants/{tenantId}/recent-errors`, `logs://sources` |
-| **Jira-MCP** ✅ | `search_issues`, `get_issue`, `get_sla_targets`, `create_bug`, `add_comment` | `jira://issues/{key}`, `jira://sla-policy` |
+| **Log-MCP** (phase 1 ✅) | `search_logs`, `get_error_summary`, `get_tenant_risk` ✅; `correlate_request`, `classify_failure` (with ELK) | `logs://tenants/{tenantId}/recent-errors`, `logs://sources` |
+| **Jira-MCP** ✅ | `search_issues`, `get_issue`, `get_sla_targets`, `get_queue_health`, `create_bug`, `add_comment` | `jira://issues/{key}`, `jira://sla-policy` |
 | **Docs-MCP** ✅ | `search_docs`, `get_doc`, `list_docs`, `suggest_related_docs` | `docs://index`, `docs://{slug}` |
 | **Email-MCP** ✅ | `list_contacts`, `list_templates`, `draft_email`, `send_email`, `discard_draft` | `email://templates` |
 
@@ -120,7 +120,9 @@ incident-triage-agent/
 ├── orchestrator/                # scripted MCP host: full triage workflow across the four servers
 │   ├── triage.mjs
 │   ├── lib/classify.mjs         # single-tenant vs platform, impact from failure rate
-│   └── TRIAGE_PROMPT.md         # Claude Desktop scenarios
+│   ├── AGENT_INSTRUCTIONS.md    # Claude Project instructions for the Desktop agent
+│   ├── TRIAGE_PROMPT.md         # five Claude Desktop scenarios
+│   └── DESKTOP_RESULTS.md       # results of those scenarios
 ├── docs/
 │   └── kb/                      # runbooks/, postmortems/, faq/ (Markdown + YAML frontmatter)
 ├── data/
@@ -156,6 +158,8 @@ TypeScript · Node.js · `@modelcontextprotocol/sdk` · Zod · Express · Elasti
 | Triage workflow across all servers | ✅ |
 | Streamable HTTP + API-key auth | ✅ |
 | Structured logging, caching, caller identity, health checks | ✅ |
+| Desktop agent: Project instructions, queue and tenant overviews | ✅ |
+| Desktop scenario results | ✅ |
 | Benchmark + results | ⬜ |
 
 ---

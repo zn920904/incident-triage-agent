@@ -10,10 +10,11 @@ Phase 1 (this version) reads synthetic logs from a local JSONL file. Elasticsear
 |---|---|---|
 | `search_logs` | tool | One tenant's logs, newest first. Filters: service, level / minimum level, HTTP status, error code, free text, time window. Returns masked records and redaction counts. |
 | `get_error_summary` | tool | One tenant's errors in a window, grouped by service + status + error code: count, first/last seen, top routes, sample message, request IDs, and `docsQuery` for the runbook search. |
+| `get_tenant_risk` | tool | Every tenant in one call, ranked by error rate: record and error counts, 5xx count, top error, minutes since the latest error, and `sharedFailures` (the same failure in two or more tenants). Counts only, no log text. `as_of` is the newest log in the source. |
 | `logs://sources` | resource | Configured source, known tenants, data time range, masking rules |
 | `logs://tenants/{tenantId}/recent-errors` | resource template | Error summary for the last 24 hours; listable, with tenant completion |
 
-Both tools are marked `readOnlyHint`.
+All three tools are marked `readOnlyHint`.
 
 ## Design choices
 

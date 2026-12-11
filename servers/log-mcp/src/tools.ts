@@ -1,4 +1,5 @@
-// MCP tools: search_logs and get_error_summary. Both are tenant-scoped and return masked text only.
+// MCP tools: search_logs and get_error_summary (tenant-scoped, masked text only) and get_tenant_risk
+// (counts for every tenant, no log text).
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { logger, runtime as defaultRuntime } from "./runtime.js";
@@ -69,5 +70,20 @@ export function registerTools(server: McpServer, logs: LogService, runtime: Tool
     },
     logged("get_error_summary", async ({ tenantId, service, sinceMinutes, from, to }) =>
       guarded(() => logs.errorSummary(tenantId, resolveWindow({ sinceMinutes, from, to }), service)))
+  );
+
+  // ── get_tenant_risk ───────────────────────────────────────────
+  server.registerTool(
+    "get_tenant_risk",
+    {
+      description: "Internal overview for support engineers: every tenant in one call, ranked by error rate in a time window, with record and error counts, 5xx count, the top error (service + status + error code), minutes since the latest error and sharedFailures (the same failure in two or more tenants, which points to a platform problem). Returns counts only, never log lines. Use it for questions about the whole platform (\"which tenants are hurting right now?\") or to compare tenants before calling a failure platform-wide; use get_error_summary for one tenant's details. as_of is the newest log in the source: say the figures are as of that time. Never quote one tenant's figures to another tenant.",
+      annotations: READ_ONLY,
+      inputSchema: {
+        service: z.string().trim().toLowerCase().max(50).optional().describe("Only this service, e.g. webhooks"),
+        ...window,
+      },
+    },
+    logged("get_tenant_risk", async ({ service, sinceMinutes, from, to }) =>
+      guarded(() => logs.tenantRisk(resolveWindow({ sinceMinutes, from, to }), service)))
   );
 }

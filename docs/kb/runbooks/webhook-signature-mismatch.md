@@ -11,7 +11,7 @@ updated: 2026-07-19
 ---
 
 ## Symptoms
-- Customer endpoint answers `401` and their logs say the `X-TechFlow-Signature` header is invalid.
+- Customer endpoint answers `401` and their logs say the `X-Webhook-Signature` header is invalid.
 
 ## Diagnosis
 1. Check whether the tenant rotated the webhook secret in the last 24 hours.

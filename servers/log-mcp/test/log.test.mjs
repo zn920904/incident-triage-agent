@@ -114,6 +114,41 @@ test("the audit log records who asked what, never log contents", () => {
   assert.ok(lines.some((l) => l.filters?.text === "[EMAIL]"));
 });
 
+// ── tenant risk (all tenants, counts only) ─────────────────────
+test("tenant risk ranks every tenant by error rate and dates the figures", async () => {
+  const r = await logs.tenantRisk(last(1440));
+  assert.equal(r.tenants.length, 4);
+  assert.deepEqual(r.tenants.map((t) => t.tenantId).sort(), ["tenant-a", "tenant-b", "tenant-c", "tenant-d"]);
+  const rates = r.tenants.map((t) => t.errorRate);
+  assert.deepEqual(rates, [...rates].sort((a, b) => b - a)); // highest error rate first
+  assert.equal(r.tenants[0].tenantId, "tenant-a"); // the generated webhook 502 incident
+  assert.deepEqual(r.tenants[0].topError, { service: "webhooks", status: 502, errorCode: "502", count: r.tenants[0].topError.count });
+  assert.ok(Date.parse(r.as_of) <= Date.parse(r.snapshot_at)); // as_of = newest log, never later than the query
+  assert.equal(r.tenants.find((t) => t.tenantId === "tenant-a").tier, "enterprise");
+});
+
+test("tenant risk flags a failure shared by several tenants as a platform signal", async () => {
+  const r = await logs.tenantRisk(last(1440));
+  const payments = r.sharedFailures.find((f) => f.service === "payments-api" && f.status === 500);
+  assert.ok(payments && payments.tenants.length >= 2, "payments 500 should appear in more than one tenant");
+  assert.ok(!r.sharedFailures.some((f) => f.service === "webhooks" && f.status === 502)); // tenant-a only
+});
+
+test("tenant risk returns counts only: no log text, request IDs or PII", async () => {
+  const r = await logs.tenantRisk(last(10_080));
+  const text = JSON.stringify(r);
+  assertNoPii(r);
+  assert.ok(!text.includes("req_") && !text.includes("upstream connect error"));
+  const audit = readFileSync(auditFile, "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((l) => l.tool === "get_tenant_risk");
+  assert.ok(audit.length >= 1 && audit.every((l) => l.tenants === 4 && !("groups" in l)));
+});
+
+test("tenant risk on an empty window explains why", async () => {
+  const r = await logs.tenantRisk(resolveWindow({ from: "2020-01-01T00:00:00Z", to: "2020-01-02T00:00:00Z" }));
+  assert.ok(r.tenants.every((t) => t.totalRecords === 0 && t.errorRate === 0));
+  assert.match(r.hint, /newest log in the source/);
+});
+
 // ── end to end over stdio ──────────────────────────────────────
 test("MCP server: tools, resources, validation and masking over stdio", async () => {
   const env = { ...process.env, LOG_FILE: logFile, LOG_AUDIT_FILE: auditFile, TENANTS_FILE: TENANTS };
@@ -122,7 +157,7 @@ test("MCP server: tools, resources, validation and masking over stdio", async ()
   const call = async (name, args) => client.callTool({ name, arguments: args });
   try {
     const tools = (await client.listTools()).tools;
-    assert.deepEqual(tools.map((t) => t.name).sort(), ["get_error_summary", "search_logs"]);
+    assert.deepEqual(tools.map((t) => t.name).sort(), ["get_error_summary", "get_tenant_risk", "search_logs"]);
     assert.ok(tools.every((t) => t.annotations?.readOnlyHint === true));
 
     const summary = JSON.parse((await call("get_error_summary", { tenantId: "TENANT-A" })).content[0].text); // case-insensitive
