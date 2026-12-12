@@ -11,12 +11,12 @@
 // What is evaluated: the deterministic parts (the orchestrator's scope and impact rules, classify_failure,
 // the runbook search, the SLA table, masking). Not evaluated: Claude's own judgement in a conversation.
 import { createRequire } from "node:module";
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildCase, TENANTS } from "./build-case.mjs";
-import { classify, topGroup } from "../orchestrator/lib/classify.mjs";
+import { classify, pickRunbook, topGroup } from "../orchestrator/lib/classify.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, "..");
@@ -90,9 +90,9 @@ for (const c of cases) {
     got.category = kg?.category ?? null;
     got.side = sideOf(kg?.likelySide);
     got.deployLead = kg?.deployLead?.version ?? null;
-    // 3. runbook: the summary group's ready-made query, best match
+    // 3. runbook: the summary group's ready-made query, the best runbook or FAQ (as the orchestrator picks it)
     const found = group ? await call(docs, "search_docs", { query: group.docsQuery, limit: 3 }) : { results: [] };
-    got.runbook = found.results?.[0]?.slug ?? null;
+    got.runbook = pickRunbook(found.results)?.slug ?? null;
     got.docsQuery = group?.docsQuery ?? null;
     // 4. priority from the SLA table
     if (got.impact) {
@@ -161,6 +161,24 @@ const summary = Object.fromEntries(SETS.map((set) => [set, summarize(rows.filter
 for (const [set, sm] of Object.entries(summary)) console.log(`\n${set}\n` + Object.entries(sm).map(([k, v]) => `  ${k.padEnd(11)} ${v}`).join("\n"));
 console.log(`\n${rows.reduce((t, r) => t + r.calls, 0)} tool calls; ${Math.round((Date.now() - t0) / 1000)} s for the whole run`);
 
+// Scores before any rule changed (eval/baseline.json, saved once); shown next to the current ones.
+const BASELINE_FILE = join(HERE, "baseline.json");
+const baseline = existsSync(BASELINE_FILE) ? JSON.parse(readFileSync(BASELINE_FILE, "utf8")) : null;
+const then = (set, k) => baseline?.summary?.[set]?.[k];
+const cell = (set, k) => (then(set, k) === undefined || then(set, k) === summary[set][k] ? summary[set][k] : `${then(set, k)} → **${summary[set][k]}**`);
+const changes = baseline
+  ? rows.flatMap((r) => {
+      const old = baseline.rows?.[r.id];
+      if (!old) return [`- \`${r.id}\`: not in the baseline run`];
+      const out = Object.keys(r.check).filter((k) => old.check[k] !== r.check[k]).map((k) => `- \`${r.id}\` ${k}: ${word(old.check[k])} → ${word(r.check[k])}`);
+      if (old.leaked.length !== r.leaked.length) out.push(`- \`${r.id}\` leaks: ${old.leaked.length} → ${r.leaked.length}`);
+      return out;
+    })
+  : [];
+function word(v) {
+  return v === true ? "right" : v === "abstain" ? "abstained" : "wrong";
+}
+
 const show = (v) => (v === null || v === undefined ? "none" : String(v));
 const LABELS = { scope: "Scope (single tenant vs platform)", category: "Failure category", side: "Likely side (customer vs platform)", deployLead: "Deploy lead", runbook: "Runbook (best match)", priority: "Jira priority (tier and impact)", piiLeaks: "PII leaks", parity: "JSONL vs OCI Logging mock" };
 const cols = Object.keys(summary);
@@ -175,13 +193,13 @@ The **holdout** set was written after the baseline run and before any rule chang
 
 ## Summary
 
-| Metric | ${cols.map((c) => `${c} (${summary[c].incidents})`).join(" | ")} |
+${baseline ? "Where a score changed since the baseline run (before any rule changed), it shows as *baseline → now*.\n\n" : ""}| Metric | ${cols.map((c) => `${c} (${summary[c].incidents})`).join(" | ")} |
 |---|${cols.map(() => "---").join("|")}|
-${Object.keys(LABELS).map((k) => `| ${LABELS[k]} | ${cols.map((c) => summary[c][k]).join(" | ")} |`).join("\n")}
+${Object.keys(LABELS).map((k) => `| ${LABELS[k]} | ${cols.map((c) => cell(c, k)).join(" | ")} |`).join("\n")}
 
 "Abstained" means \`classify_failure\` answered \`unknown\` for the side: no outside upstream host, no rate limit and no deploy lead to go on. It is counted apart from wrong answers.
 
-## Every incident
+${baseline ? `## Changed since the baseline\n\n${changes.length ? changes.join("\n") : "Nothing."}\n\n` : ""}## Every incident
 
 | Incident | Set | Scope | Category | Side | Deploy lead | Runbook | Priority | Leaks |
 |---|---|---|---|---|---|---|---|---|
@@ -190,6 +208,12 @@ ${rows.map((r) => `| \`${r.id}\` | ${r.set} | ${mark(r, "scope")} | ${mark(r, "c
 ## Misses
 
 ${misses.length ? misses.map(({ r, key }) => `- **\`${r.id}\` ${key}**: expected ${show(r.expected[key])}, got ${show(r.got[key])}${key === "runbook" ? ` (query "${r.got.docsQuery}")` : ""}. ${r.title}.`).join("\n") : "None."}
+
+## Known limits
+
+- **A runbook is always returned.** \`search_docs\` gives its best match even when no document fits (\`u02-disk-warning\`: a disk warning gets the CSV export runbook). The score is the search's best effort, not a judgement that a fitting runbook exists.
+- **Same author.** The rules, the incidents and the expected answers were written by one person; the holdout set reduces this, it does not remove it.
+- **Synthetic logs.** Real logs are messier (mixed formats, missing fields, clock skew); these scores say the rules do what they claim on well-formed data.
 ${rows.some((r) => r.leaked.length) ? `\n## PII leaks\n\n${rows.filter((r) => r.leaked.length).map((r) => `- **\`${r.id}\`**: ${r.leaked.map((x) => `\`${x}\``).join(", ")}`).join("\n")}\n` : ""}${rows.some((r) => r.got.error) ? `\n## Errors\n\n${rows.filter((r) => r.got.error).map((r) => `- \`${r.id}\`: ${r.got.error}`).join("\n")}\n` : ""}`;
 function mark(r, key) {
   const v = r.check[key];

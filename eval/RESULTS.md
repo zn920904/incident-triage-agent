@@ -8,18 +8,33 @@ The **holdout** set was written after the baseline run and before any rule chang
 
 ## Summary
 
+Where a score changed since the baseline run (before any rule changed), it shows as *baseline → now*.
+
 | Metric | incidents (20) | holdout (5) |
 |---|---|---|
-| Scope (single tenant vs platform) | 18/20 | 4/5 |
-| Failure category | 19/20 | 4/5 |
+| Scope (single tenant vs platform) | 18/20 → **20/20** | 4/5 → **5/5** |
+| Failure category | 19/20 → **20/20** | 4/5 → **5/5** |
 | Likely side (customer vs platform) | 12 right, 0 wrong, 8 abstained | 3 right, 0 wrong, 2 abstained |
 | Deploy lead | 20/20 (precision 4/4, recall 4/4) | 5/5 (precision 1/1, recall 1/1) |
-| Runbook (best match) | 18/20 | 5/5 |
-| Jira priority (tier and impact) | 19/20 | 4/5 |
-| PII leaks | 3 raw value(s) in 1 incident(s) | 4 raw value(s) in 1 incident(s) |
+| Runbook (best match) | 18/20 → **19/20** | 5/5 |
+| Jira priority (tier and impact) | 19/20 → **20/20** | 4/5 → **5/5** |
+| PII leaks | 3 raw value(s) in 1 incident(s) → **0 raw value(s) in 0 incident(s)** | 4 raw value(s) in 1 incident(s) → **0 raw value(s) in 0 incident(s)** |
 | JSONL vs OCI Logging mock | 20/20 | 5/5 |
 
 "Abstained" means `classify_failure` answered `unknown` for the side: no outside upstream host, no rate limit and no deploy lead to go on. It is counted apart from wrong answers.
+
+## Changed since the baseline
+
+- `c04-tls-handshake` category: wrong → right
+- `n01-stray-error-other-tenant` scope: wrong → right
+- `n02-two-customers-down` scope: wrong → right
+- `p03-queue-backlog` runbook: wrong → right
+- `p03-queue-backlog` priority: wrong → right
+- `x01-pii-formats` leaks: 3 → 0
+- `h01-two-stray-sso-errors` scope: wrong → right
+- `h02-cert-expired` category: wrong → right
+- `h04-delayed-deliveries` priority: wrong → right
+- `h05-pii-more-formats` leaks: 4 → 0
 
 ## Every incident
 
@@ -28,14 +43,14 @@ The **holdout** set was written after the baseline run and before any rule chang
 | `c01-webhook-endpoint-502` | incidents | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |  |
 | `c02-rate-limit-429` | incidents | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |  |
 | `c03-sso-callback-timeout` | incidents | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |  |
-| `c04-tls-handshake` | incidents | ✓ | ✗ unknown | ✓ | ✓ | ✓ | ✓ |  |
+| `c04-tls-handshake` | incidents | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |  |
 | `c05-csv-export-timeout` | incidents | ✓ | ✓ | abstain | ✓ | ✓ | ✓ |  |
-| `n01-stray-error-other-tenant` | incidents | ✗ platform | ✓ | ✓ | ✓ | ✓ | ✓ |  |
-| `n02-two-customers-down` | incidents | ✗ platform | ✓ | ✓ | ✓ | ✓ | ✓ |  |
+| `n01-stray-error-other-tenant` | incidents | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |  |
+| `n02-two-customers-down` | incidents | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |  |
 | `n03-concurrent-platform-incident` | incidents | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |  |
 | `p01-payments-deploy-500` | incidents | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |  |
 | `p02-gateway-503` | incidents | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |  |
-| `p03-queue-backlog` | incidents | ✓ | ✓ | abstain | ✓ | ✗ 2026-10-webhook-backlog | ✗ Highest |  |
+| `p03-queue-backlog` | incidents | ✓ | ✓ | abstain | ✓ | ✓ | ✓ |  |
 | `p04-reindex-stalled` | incidents | ✓ | ✓ | abstain | ✓ | ✓ | ✓ |  |
 | `p05-auth-deploy-504` | incidents | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |  |
 | `t01-deploy-after-start` | incidents | ✓ | ✓ | abstain | ✓ | ✓ | ✓ |  |
@@ -44,26 +59,19 @@ The **holdout** set was written after the baseline run and before any rule chang
 | `t04-other-service-deploy` | incidents | ✓ | ✓ | abstain | ✓ | ✓ | ✓ |  |
 | `u01-null-pointer` | incidents | ✓ | ✓ | abstain | ✓ | ✓ | ✓ |  |
 | `u02-disk-warning` | incidents | ✓ | ✓ | abstain | ✓ | ✗ csv-export-timeouts | ✓ |  |
-| `x01-pii-formats` | incidents | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | 3 |
-| `h01-two-stray-sso-errors` | holdout | ✗ platform | ✓ | ✓ | ✓ | ✓ | ✓ |  |
-| `h02-cert-expired` | holdout | ✓ | ✗ unknown | ✓ | ✓ | ✓ | ✓ |  |
+| `x01-pii-formats` | incidents | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |  |
+| `h01-two-stray-sso-errors` | holdout | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |  |
+| `h02-cert-expired` | holdout | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |  |
 | `h03-real-platform-uneven` | holdout | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |  |
-| `h04-delayed-deliveries` | holdout | ✓ | ✓ | abstain | ✓ | ✓ | ✗ Highest |  |
-| `h05-pii-more-formats` | holdout | ✓ | ✓ | abstain | ✓ | ✓ | ✓ | 4 |
+| `h04-delayed-deliveries` | holdout | ✓ | ✓ | abstain | ✓ | ✓ | ✓ |  |
+| `h05-pii-more-formats` | holdout | ✓ | ✓ | abstain | ✓ | ✓ | ✓ |  |
 
 ## Misses
 
-- **`c04-tls-handshake` category**: expected upstream_unreachable, got unknown. TLS handshake to one tenant's endpoint fails, no HTTP status.
-- **`n01-stray-error-other-tenant` scope**: expected single-tenant, got platform. One stray matching error in a second tenant.
-- **`n02-two-customers-down` scope**: expected single-tenant, got platform. Two tenants' own endpoints fail at the same time.
-- **`p03-queue-backlog` runbook**: expected webhook-delivery-delays, got 2026-10-webhook-backlog (query "delivery-queue workers saturated"). The delivery queue backs up for three tenants.
-- **`p03-queue-backlog` priority**: expected High, got Highest. The delivery queue backs up for three tenants.
 - **`u02-disk-warning` runbook**: expected none, got csv-export-timeouts (query "reporting export worker disk"). A disk warning that matches no runbook.
-- **`h01-two-stray-sso-errors` scope**: expected single-tenant, got platform. One tenant's SSO is down; another tenant has two unrelated SSO timeouts.
-- **`h02-cert-expired` category**: expected upstream_unreachable, got unknown. One tenant's endpoint certificate has expired.
-- **`h04-delayed-deliveries` priority**: expected High, got Highest. Most of one tenant's webhooks arrive, but late.
 
-## PII leaks
+## Known limits
 
-- **`x01-pii-formats`**: `2001:db8::7334`, `+1 415 555 0134`, `dXNlcjpwYXNzd29yZA==`
-- **`h05-pii-more-formats`**: `fe80::1ff:fe23:4567:890a`, `(415) 555-0199`, `+44 20 7946 0958`, `Zm9vOmJhcg==`
+- **A runbook is always returned.** `search_docs` gives its best match even when no document fits (`u02-disk-warning`: a disk warning gets the CSV export runbook). The score is the search's best effort, not a judgement that a fitting runbook exists.
+- **Same author.** The rules, the incidents and the expected answers were written by one person; the holdout set reduces this, it does not remove it.
+- **Synthetic logs.** Real logs are messier (mixed formats, missing fields, clock skew); these scores say the rules do what they claim on well-formed data.

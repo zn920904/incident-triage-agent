@@ -1,7 +1,7 @@
 // Customer-facing email templates: four for incidents (with a Jira key) and one for questions that are not incidents. Every variable has a type, so a value such as "4 hours" for a
 // field that expects a number is rejected instead of rendering as "within 4 hours hours". Some values
 // (the SLA promise, labels, formatted dates) are derived by the server and cannot be supplied.
-import { maskText, type Redactions } from "./pii.js";
+import { maskText, type Redactions } from "./shared/pii.js";
 import { FIRST_RESPONSE_MINUTES, IMPACTS, formatDuration, type Impact, type Tier } from "./sla.js";
 
 export type VarType =
@@ -120,9 +120,9 @@ export function findTemplate(id: string): Template | undefined {
 
 // ── validation ───────────────────────────────────────────────────
 const ISSUE_KEY = /^[A-Z][A-Z0-9]+-\d+$/;
-const PLACEHOLDER = /\[(EMAIL|IP|TOKEN|API_KEY|CARD)\]/;
+const PLACEHOLDER = /\[(EMAIL|IP|PHONE|TOKEN|API_KEY|CARD)\]/;
 const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f]/; // allows \n (\u000a) only
-const PII_WORDS: Record<string, string> = { email: "an email address", ip: "an IP address", token: "a token", apiKey: "an API key", card: "a card number" };
+const PII_WORDS: Record<string, string> = { email: "an email address", ip: "an IP address", phone: "a phone number", token: "a token", apiKey: "an API key", card: "a card number" };
 
 export type Value = string | number;
 

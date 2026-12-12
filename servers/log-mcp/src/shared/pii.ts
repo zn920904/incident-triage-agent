@@ -1,6 +1,8 @@
-// PII masking. Every string that leaves this server passes through maskText, so raw emails,
-// IP addresses, tokens, API keys and card numbers never reach the model's context window.
-// Placeholders are used instead of partial masks: nothing of the original value is kept.
+// GENERATED from shared/pii.ts by scripts/sync-shared.mjs. Do not edit here: edit shared/pii.ts and run "npm run sync-shared".
+// PII masking, shared by Log-MCP and Email-MCP. Log-MCP passes every string it returns through maskText, so
+// raw emails, IP addresses, phone numbers, tokens, API keys and card numbers never reach the model's context
+// window; Email-MCP uses the same rules to block them from customer emails. Placeholders are used instead of
+// partial masks: nothing of the original value is kept.
 
 export const PLACEHOLDERS = {
   email: "[EMAIL]",
@@ -8,6 +10,7 @@ export const PLACEHOLDERS = {
   token: "[TOKEN]",
   apiKey: "[API_KEY]",
   card: "[CARD]",
+  phone: "[PHONE]",
 } as const;
 export type PiiKind = keyof typeof PLACEHOLDERS;
 export type Redactions = Partial<Record<PiiKind, number>>;
@@ -26,6 +29,8 @@ function luhn(digits: string): boolean {
 // Order matters: tokens and keys are masked before emails and IPs so their parts are not matched twice
 const RULES: { kind: PiiKind; re: RegExp; replace?: (m: string, ...g: string[]) => string | null }[] = [
   { kind: "token", re: /\bBearer\s+[A-Za-z0-9._~+/-]+=*/g, replace: () => `Bearer ${PLACEHOLDERS.token}` },
+  // HTTP Basic credentials are base64 of "user:password": mask them like a token, after the header name only
+  { kind: "token", re: /\b((?:Proxy-)?Authorization:\s*)Basic\s+[A-Za-z0-9+/]+={0,2}/gi, replace: (_m, header) => `${header}Basic ${PLACEHOLDERS.token}` },
   { kind: "token", re: /\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g }, // JWT
   { kind: "apiKey", re: /\b(?:sk|pk|tf)_(?:live|test)_[A-Za-z0-9]{8,}\b/g }, // prefixed keys
   // key=value secrets; skips values an earlier rule already replaced with a placeholder
@@ -33,7 +38,12 @@ const RULES: { kind: PiiKind; re: RegExp; replace?: (m: string, ...g: string[]) 
   { kind: "email", re: /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g },
   { kind: "ip", re: /\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b/g },
   { kind: "ip", re: /\b(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}\b/gi }, // full-form IPv6
+  // compressed IPv6 ("2001:db8::7334", "fe80::1ff:fe23:4567:890a", "::1"); at least two hex groups, so C++ "std::" survives
+  { kind: "ip", re: /(?<![0-9a-z:])(?:(?:[0-9a-f]{1,4}:){1,7}|:):(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})?(?![0-9a-z:])/gi,
+    replace: (m) => ((m.match(/[0-9a-f]{1,4}/gi) ?? []).length >= 2 || m === "::1" ? PLACEHOLDERS.ip : null) },
   { kind: "card", re: /\b(?:\d[ -]?){12,18}\d\b/g, replace: (m) => (luhn(m.replace(/\D/g, "")) ? PLACEHOLDERS.card : null) },
+  // phone numbers: international (+44 20 7946 0958), (415) 555-0199, 415-555-0199; after cards so card digits are not split
+  { kind: "phone", re: /\+\d[\d ()-]{7,}\d|\(\d{3}\) ?\d{3}-\d{4}|\b\d{3}[ .-]\d{3}[ .-]\d{4}\b/g },
 ];
 
 export function maskText(text: string, counts: Redactions = {}): string {

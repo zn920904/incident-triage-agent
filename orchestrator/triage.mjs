@@ -23,7 +23,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
-import { classify, customerSummary, jiraQuery } from "./lib/classify.mjs";
+import { classify, customerSummary, jiraQuery, pickRunbook } from "./lib/classify.mjs";
 import { logMcpEnv } from "./lib/log-source.mjs";
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), ".."); // resolved from this file, not from cwd
@@ -160,7 +160,7 @@ if (c.scope === "none") { await closeAll(); process.exit(0); }
 
 // 4d. Runbook: the summary's ready-made docsQuery, then the full text of the best match
 const docs = await call("docs-mcp", "search_docs", { query: c.docsQuery, limit: 3 });
-const runbook = docs?.results?.[0];
+const runbook = pickRunbook(docs?.results);
 if (runbook) await call("docs-mcp", "get_doc", { slug: runbook.slug });
 
 // 4e. Jira: comment on an unresolved bug for the same failure, otherwise file one with SLA priority

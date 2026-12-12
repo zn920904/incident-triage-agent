@@ -45,6 +45,7 @@ Redaction only knows these shapes, so it backs up the file rules and does not re
 |---|---|---|
 | Jira-MCP | The model never writes JQL. Values are quoted (backslash first, then quote), Lucene operators are stripped from text, and the project clause is always first. `Open" OR project != "INC` stays one value. | `jira-mcp/test/jql.test.mjs`: hostile values in every filter, then a check that the query outside quoted strings is unchanged |
 | Log-MCP | Text search is a literal substring match on masked text. `%`, `_`, `.*` and quotes match only themselves, and results never include another tenant. | `log-mcp/test/log.test.mjs`: `re_` and `req%` find nothing although every request id looks like `req_hcb8uj8v` |
+| Log-MCP, Email-MCP | One set of masking rules (`shared/pii.ts`, copied into both servers; `npm run check-shared` fails if a copy differs). Besides emails, IPv4, tokens, API keys and cards it covers compressed IPv6 (`2001:db8::7334`), phone numbers (`+44 20 7946 0958`, `(415) 555-0199`) and `Authorization: Basic …`; times, dates, versions and `std::` names are left alone. These three formats were found by the benchmark's PII incidents (3 leaks in the main set, 4 in the holdout set before the fix, 0 after). | `log-mcp/test/log.test.mjs`: "masks compressed IPv6, phone numbers and Basic credentials …"; `email-mcp/test/email.test.mjs`: "values containing PII …" rejects all three |
 | All servers | Over stdio, stdout carries only JSON-RPC. | `*/test/stdout.test.mjs` starts each server with a client's minimal environment and calls one tool. Any stdout line that is not JSON-RPC fails the test. |
 
 ## Each test fails when its rule is removed
@@ -208,4 +209,4 @@ Every read has a size limit set in the schema, so one call cannot return an unbo
 
 ## Test counts after this review
 
-Log-MCP 61, Docs-MCP 34, Jira-MCP 38, Email-MCP 27, orchestrator 10, repo scripts 15 (installer 10, seed 5): 185 in total. `npm run test:live` in Log-MCP adds 5 checks against a running Elasticsearch.
+Log-MCP 65, Docs-MCP 34, Jira-MCP 38, Email-MCP 27, orchestrator 14, repo scripts 15 (installer 10, seed 5): 193 in total. `npm run test:live` in Log-MCP adds 5 checks against a running Elasticsearch.

@@ -97,6 +97,10 @@ test("values containing PII or masked placeholders are rejected without echoing 
     ["Calls with Bearer abc.def-123 fail.", /contains a token/, "abc.def-123"],
     ["Key sk_live_ABCDEFGH12 was rejected.", /contains an API key/, "sk_live_ABCDEFGH12"],
     ["Requests from [IP] were rejected.", /masked placeholder \[IP\] copied from the logs/, null], // a placeholder is not PII
+    ["Call +44 20 7946 0958 for the bridge.", /contains a phone number/, "7946 0958"],
+    ["Requests from 2001:db8::7334 time out.", /contains an IP address/, "2001:db8::7334"],
+    ["Header Authorization: Basic dXNlcjpwYXNzd29yZA== was sent.", /contains a token/, "dXNlcjpwYXNzd29yZA=="],
+    ["Ring [PHONE] for updates.", /masked placeholder \[PHONE\] copied from the logs/, null],
   ];
   for (const [summary, re, secret] of cases) {
     assert.throws(() => compose(t, ack({ summary }).variables, { tier: "enterprise", recipientName: "Priya Shah", now: NOW }), (e) => {

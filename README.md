@@ -48,8 +48,8 @@ Done in 13 tool calls. Jira key: INC-7. Nothing was sent.
 | `npm run demo:platform` | A platform-wide incident: payments-api 500 in every tenant; comments on the existing payments bug instead of filing a new one |
 | `npm run demo:oci` | The same triage reading the OCI Logging mock; each log result shows the LQL that ran |
 | `npm run demo:elk` | The same triage reading Elasticsearch; needs Docker and the one-time setup in [Elasticsearch (optional)](#elasticsearch-optional) |
-| `npm run test:all` | Every test suite: 185 tests, about 25 s |
-| `npm run eval` | The benchmark: 20 incidents, scored against expected answers ([results](eval/RESULTS.md)) |
+| `npm run test:all` | Every test suite: 193 tests, about 25 s |
+| `npm run eval` | The benchmark: 25 incidents (20 main, 5 holdout), scored against expected answers ([results](eval/RESULTS.md)) |
 | `npm run install-clients` | Add the four servers to Claude Desktop, Claude Code, Cursor and VS Code (dry run first; see [Installing into MCP clients](#installing-into-mcp-clients)) |
 
 Elasticsearch, real Jira Cloud and the Claude Desktop agent are optional: see [Setup](#setup).
@@ -135,7 +135,7 @@ All logs and tenants are synthetic. No real customer data is used. The simulated
 
 | What | Result | How to reproduce |
 |---|---|---|
-| Automated tests | **185 passing** across 6 suites: log-mcp 61, docs-mcp 34, jira-mcp 38, email-mcp 27, orchestrator 10, repo scripts 15. Unit, integration and stdio end-to-end tests, a stdout protocol check per server, and query-parity tests that compare every log backend with the JSONL file | `npm run test:all` |
+| Automated tests | **193 passing** across 6 suites: log-mcp 65, docs-mcp 34, jira-mcp 38, email-mcp 27, orchestrator 14, repo scripts 15. Unit, integration and stdio end-to-end tests, a stdout protocol check per server, and query-parity tests that compare every log backend with the JSONL file | `npm run test:all` |
 | Live Elasticsearch | 5 checks: same records and summaries as the file for every tenant, the reader's limits, PII fields not searchable | `npm run test:live` in `servers/log-mcp` (needs Docker) |
 | Scripted triage | Single-tenant (webhooks 502): single-tenant, outage, runbook `webhook-502-bad-gateway`, Highest bug, draft to the on-call lead, 13 tool calls. Platform-wide (payments 500): all 4 tenants, degraded, comment on the existing bug, 12 tool calls. About 1 s each. The same verdict from the file, the OCI Logging mock and Elasticsearch | `npm run demo`, `npm run demo:platform`, `npm run demo:oci`, `npm run demo:elk` |
 | Claude Desktop | 7 scenarios with real Jira Cloud: two incidents, a question that is not an incident, an internal overview, a repeat complaint, learnings, and request tracing with classification | [DESKTOP_RESULTS.md](orchestrator/DESKTOP_RESULTS.md) |
@@ -143,22 +143,22 @@ All logs and tenants are synthetic. No real customer data is used. The simulated
 
 ### Benchmark
 
-`npm run eval` runs 20 synthetic incidents ([eval/incidents/](eval/incidents/)), each with its own generated logs and deploy history, through the deterministic pipeline: the orchestrator's scope and impact rules, `classify_failure`, the runbook search, the SLA table and masking. The expected answers were written before the first run; 12 of the 20 incidents are traps aimed at the rules' weak spots (deploy timing, noise from other tenants, messages no rule knows, unusual personal data). About 5 s, no Docker or Jira account.
+`npm run eval` runs 20 synthetic incidents ([eval/incidents/](eval/incidents/)) plus 5 holdout incidents, each with its own generated logs and deploy history, through the deterministic pipeline: the orchestrator's scope and impact rules, `classify_failure`, the runbook search, the SLA table and masking. The expected answers were written before the first run; 12 of the 20 incidents are traps aimed at the rules' weak spots (deploy timing, noise from other tenants, messages no rule knows, unusual personal data). About 6 s, no Docker or Jira account.
 
-Baseline, first run:
+The first run's misses led to five rule changes (noise thresholds and separate customer endpoints for scope, TLS and certificate failures, warnings capped at degraded impact, postmortems skipped as runbooks, three more PII formats). Before any change, 5 **holdout** incidents ([eval/holdout/](eval/holdout/)) were written and committed; they were never used to choose a change, so they show whether the fixes hold beyond the incidents that prompted them.
 
-| Metric | Result |
-|---|---|
-| Scope (single tenant vs platform) | 18/20 |
-| Failure category | 19/20 |
-| Likely side (customer vs platform) | 12 right, 0 wrong, 8 abstained |
-| Deploy lead | 20/20 (precision and recall 4/4) |
-| Runbook (best match) | 18/20 |
-| Jira priority | 19/20 |
-| PII leaks | 3 raw values in 1 incident |
-| JSONL vs OCI mock | 20/20 identical |
+| Metric | Main set (20): before → after | Holdout (5): before → after |
+|---|---|---|
+| Scope (single tenant vs platform) | 18 → 20 | 4 → 5 |
+| Failure category | 19 → 20 | 4 → 5 |
+| Likely side (customer vs platform) | 12 right, 0 wrong, 8 abstained (unchanged) | 3 right, 0 wrong, 2 abstained |
+| Deploy lead | 20/20, precision and recall 4/4 (unchanged) | 5/5 |
+| Runbook (best match) | 18 → 19 | 5/5 |
+| Jira priority | 19 → 20 | 4 → 5 |
+| PII leaks (raw values) | 3 → 0 | 4 → 0 |
+| JSONL vs OCI mock | 20/20 identical | 5/5 |
 
-Every miss, with the expected and actual answer, is in [eval/RESULTS.md](eval/RESULTS.md). Limits: the incidents are synthetic and were written by the author of the rules; the benchmark measures the rules, not Claude's judgement.
+"Before" is [eval/baseline.json](eval/baseline.json), saved from the first run. The remaining miss is a known limit: the runbook search always returns its best match, so a disk warning with no fitting runbook gets the closest one. Every result and every change is in [eval/RESULTS.md](eval/RESULTS.md). Limits: the incidents are synthetic and were written by the author of the rules; the benchmark measures the rules, not Claude's judgement.
 
 ---
 
@@ -173,14 +173,13 @@ incident-triage-agent/
 │   │       ├── tools.ts, resources.ts
 │   │       ├── logs.ts          # tenant checks, summaries, correlation, classification, audit
 │   │       ├── classify.ts      # failure classification rules
-│   │       ├── sources/         # jsonl.ts, elk.ts, oci-lql-mock.ts
-│   │       └── pii.ts           # masking rules
+│   │       └── sources/         # jsonl.ts, elk.ts, oci-lql-mock.ts
 │   ├── jira-mcp/
 │   ├── docs-mcp/
 │   └── email-mcp/
 ├── orchestrator/                # scripted MCP host: full triage workflow across the four servers
 │   ├── triage.mjs
-│   ├── lib/classify.mjs         # single-tenant vs platform, impact from failure rate
+│   ├── lib/classify.mjs         # single-tenant vs platform, impact from failure rate, runbook choice
 │   ├── AGENT_INSTRUCTIONS.md    # Claude Project instructions for the Desktop agent
 │   ├── TRIAGE_PROMPT.md         # seven Claude Desktop scenarios
 │   └── DESKTOP_RESULTS.md       # results of those scenarios
@@ -192,9 +191,9 @@ incident-triage-agent/
 │   ├── contacts.json            # allowed email recipients per tenant (synthetic)
 │   ├── generated/               # synthetic logs + audit log (git-ignored)
 │   └── learnings/               # per-service notes, reviewed before a model sees them (git-ignored)
-├── shared/                      # http-transport.ts: one source, copied into each server by scripts/sync-shared.mjs
+├── shared/                      # http-transport.ts, observability.ts, pii.ts (masking rules, Log-MCP and Email-MCP): one source, copied into the servers by scripts/sync-shared.mjs
 ├── scripts/                     # setup, test-all, install.mjs (MCP client installer), seed-elk.mjs, sync-shared, their tests, lab-home.sh
-├── eval/                        # benchmark: incidents/ (cases + expected answers), build-case.mjs, run.mjs, RESULTS.md
+├── eval/                        # benchmark: incidents/ and holdout/ (cases + expected answers), baseline.json, build-case.mjs, run.mjs, RESULTS.md
 ├── docker-compose.yml           # Elasticsearch, bound to 127.0.0.1
 ├── .env.example                 # ELASTIC_PASSWORD for Docker Compose and the seed script only
 └── README.md
@@ -224,7 +223,7 @@ TypeScript · Node.js · `@modelcontextprotocol/sdk` · Zod · Express · Elasti
 | Structured logging, caching, caller identity, health checks | ✅ |
 | Desktop agent: Project instructions, queue and tenant overviews | ✅ |
 | Desktop scenario results | ✅ |
-| Benchmark + results | ✅ baseline |
+| Benchmark + results | ✅ baseline, fixes, holdout |
 
 ---
 

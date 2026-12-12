@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { maskDeep, maskText } from "../dist/pii.js";
+import { maskDeep, maskText } from "../dist/shared/pii.js";
 import { JsonlLogSource } from "../dist/sources/jsonl.js";
 import { LogService, loadTenants, resolveWindow } from "../dist/logs.js";
 import { DeployHistory } from "../dist/deploys.js";
@@ -34,6 +34,15 @@ const assertNoPii = (value) => {
 };
 
 // ── masking ────────────────────────────────────────────────────
+test("masks compressed IPv6, phone numbers and Basic credentials, and leaves look-alikes alone", () => {
+  const counts = {};
+  const out = maskText("from 2001:db8::7334, fe80::1ff:fe23:4567:890a and ::1; call +1 415 555 0134, (415) 555-0199, +44 20 7946 0958 or 415-555-0199; Authorization: Basic dXNlcjpwYXNzd29yZA==, Proxy-Authorization: Basic Zm9vOmJhcg==", counts);
+  assert.equal(out, "from [IP], [IP] and [IP]; call [PHONE], [PHONE], [PHONE] or [PHONE]; Authorization: Basic [TOKEN], Proxy-Authorization: Basic [TOKEN]");
+  assert.deepEqual(counts, { token: 2, ip: 3, phone: 4 });
+  const plain = "std::string at 14:06:59 on 2026-12-12, v2.3.1, req_ab12:cd, Basic plan users, 30000ms, depth=12000, 6949 records";
+  assert.equal(maskText(plain), plain);
+});
+
 test("masks each PII kind with a placeholder and counts it", () => {
   const counts = {};
   const out = maskText("mail ops@acme.example ip 203.0.113.42 auth Bearer abc.def-123 jwt eyJa.eyJb.sig key sk_live_ABCDEFGH12 api_key=hunter2 (password: 's3cret') card 4242 4242 4242 4242", counts);

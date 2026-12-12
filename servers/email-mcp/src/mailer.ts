@@ -4,7 +4,7 @@ import { randomBytes } from "node:crypto";
 import { currentCaller } from "./shared/observability.js";
 import { Directory, DirectoryError } from "./directory.js";
 import { JsonlFile, Outbox, type SentRecord } from "./outbox.js";
-import { maskText } from "./pii.js";
+import { maskText } from "./shared/pii.js";
 import { TemplateError, compose, findTemplate, type Value } from "./templates.js";
 
 export const DRAFT_TTL_MS = 10 * 60_000;

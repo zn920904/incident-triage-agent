@@ -10,6 +10,8 @@ const REPO = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SHARED = join(REPO, "shared");
 const SERVERS = ["log-mcp", "jira-mcp", "docs-mcp", "email-mcp"];
 const check = process.argv.includes("--check");
+// Files only some servers use; every other file goes to all of them.
+const ONLY = { "pii.ts": ["log-mcp", "email-mcp"] };
 
 const header = (file) =>
   `// GENERATED from shared/${file} by scripts/sync-shared.mjs. Do not edit here: edit shared/${file} and run "npm run sync-shared".\n`;
@@ -17,7 +19,7 @@ const header = (file) =>
 let stale = 0;
 for (const file of readdirSync(SHARED).filter((f) => f.endsWith(".ts"))) {
   const content = header(file) + readFileSync(join(SHARED, file), "utf8");
-  for (const server of SERVERS) {
+  for (const server of ONLY[file] ?? SERVERS) {
     const target = join(REPO, "servers", server, "src", "shared", file);
     const current = existsSync(target) ? readFileSync(target, "utf8") : null;
     if (current === content) continue;

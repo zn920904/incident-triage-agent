@@ -2,10 +2,10 @@
 // Tools and resources call this layer; it is the only code that touches a LogSource.
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { maskDeep, maskText, type Redactions } from "./pii.js";
+import { maskDeep, maskText, type Redactions } from "./shared/pii.js";
 import { currentCaller } from "./shared/observability.js";
 import { REQUEST_ID, TENANT_ID, type Level, type LogRecord, type LogSource } from "./sources/types.js";
-import { classifyGroup, sideFor, type GroupFacts } from "./classify.js";
+import { classifyGroup, isPlatformHost, sharedScope, sideFor, type GroupFacts } from "./classify.js";
 import type { DeployHistory } from "./deploys.js";
 
 export interface Tenant { id: string; name: string; tier: string }
@@ -151,13 +151,14 @@ export class LogService {
     const q = { tenantId, from: window.from, to: window.to, service };
     const rows = await source.query(q);
     const errors = rows.filter((r) => r.level === "error" || r.level === "warn" || (r.status ?? 0) >= 400);
-    const groups = new Map<string, { service: string; status?: number; errorCode?: string; level: Level; count: number; firstSeen: string; lastSeen: string; routes: Map<string, number>; sample: LogRecord; requestIds: string[] }>();
+    const groups = new Map<string, { service: string; status?: number; errorCode?: string; level: Level; count: number; firstSeen: string; lastSeen: string; routes: Map<string, number>; upstreams: Map<string, number>; sample: LogRecord; requestIds: string[] }>();
     for (const r of errors) { // rows are newest first, so the first row seen is the latest
       const key = `${r.service}|${r.status ?? ""}|${r.errorCode ?? ""}|${r.status ? "" : r.level}`;
-      const g = groups.get(key) ?? { service: r.service, status: r.status, errorCode: r.errorCode, level: r.level, count: 0, firstSeen: r.timestamp, lastSeen: r.timestamp, routes: new Map(), sample: r, requestIds: [] as string[] };
+      const g = groups.get(key) ?? { service: r.service, status: r.status, errorCode: r.errorCode, level: r.level, count: 0, firstSeen: r.timestamp, lastSeen: r.timestamp, routes: new Map(), upstreams: new Map(), sample: r, requestIds: [] as string[] };
       g.count++;
       g.firstSeen = r.timestamp;
       if (r.route) g.routes.set(r.route, (g.routes.get(r.route) ?? 0) + 1);
+      if (r.upstream) g.upstreams.set(r.upstream, (g.upstreams.get(r.upstream) ?? 0) + 1);
       if (r.requestId && g.requestIds.length < 3) g.requestIds.push(r.requestId);
       groups.set(key, g);
     }
@@ -173,6 +174,8 @@ export class LogService {
       // Computed here so the model does not subtract timestamps itself (it gets this wrong)
       lastSeenMinutesAgo: Math.max(0, Math.round((Date.now() - Date.parse(g.lastSeen)) / 60_000)),
       topRoutes: [...g.routes.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([route, count]) => ({ route, count })),
+      // where the failing calls went; outside: a host that is not part of the platform (a customer endpoint, a provider)
+      ...(g.upstreams.size ? { upstreams: [...g.upstreams.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([host, count]) => ({ host, outside: !isPlatformHost(host), count })) } : {}),
       sampleMessage: maskText(g.sample.message, redactions),
       sampleRequestIds: g.requestIds,
       docsQuery: docsQuery(g.service, g.errorCode, g.status, g.sample.message, g.sample.latencyMs), // ready-made query for search_docs
@@ -200,7 +203,7 @@ export class LogService {
   async tenantRisk(window: Window, service?: string, sourceName?: string) {
     const source = this.pick(sourceName);
     const s = await source.stats();
-    const shared = new Map<string, { service: string; status?: number; errorCode?: string; tenants: Set<string>; count: number }>();
+    const shared = new Map<string, { service: string; status?: number; errorCode?: string; perTenant: Map<string, { count: number; upstreams: Set<string> }>; count: number }>();
     const tenants = [];
     for (const t of this.tenants) {
       const rows = await source.query({ tenantId: t.id, from: window.from, to: window.to, service });
@@ -211,8 +214,11 @@ export class LogService {
         const g = groups.get(key) ?? { service: r.service, status: r.status, errorCode: r.errorCode, count: 0 };
         g.count++;
         groups.set(key, g);
-        const sh = shared.get(key) ?? { service: r.service, status: r.status, errorCode: r.errorCode, tenants: new Set<string>(), count: 0 };
-        sh.tenants.add(t.id);
+        const sh = shared.get(key) ?? { service: r.service, status: r.status, errorCode: r.errorCode, perTenant: new Map(), count: 0 };
+        const pt = sh.perTenant.get(t.id) ?? { count: 0, upstreams: new Set<string>() };
+        pt.count++;
+        if (r.upstream) pt.upstreams.add(r.upstream);
+        sh.perTenant.set(t.id, pt);
         sh.count++;
         shared.set(key, sh);
       }
@@ -230,10 +236,22 @@ export class LogService {
       });
     }
     tenants.sort((a, b) => b.errorRate - a.errorRate || b.errorRecords - a.errorRecords || a.tenantId.localeCompare(b.tenantId));
-    const sharedFailures = [...shared.values()]
-      .filter((g) => g.tenants.size > 1)
-      .sort((a, b) => b.tenants.size - a.tenants.size || b.count - a.count)
-      .map((g) => ({ service: g.service, ...(g.status ? { status: g.status } : {}), ...(g.errorCode ? { errorCode: g.errorCode } : {}), tenants: [...g.tenants].sort(), count: g.count }));
+    // the same rule as the scripted host: enough failures in each tenant, and not each against its own outside host
+    const sharedFailures = [];
+    const notShared = [];
+    for (const g of shared.values()) {
+      if (g.perTenant.size < 2) continue;
+      const per = [...g.perTenant.entries()].map(([tenantId, v]) => ({ tenantId, count: v.count, upstreams: [...v.upstreams] }));
+      const verdict = sharedScope(per, Math.max(...per.map((p) => p.count)));
+      const sig = { service: g.service, ...(g.status ? { status: g.status } : {}), ...(g.errorCode ? { errorCode: g.errorCode } : {}) };
+      if (verdict.shared) {
+        sharedFailures.push({ ...sig, tenants: verdict.tenants, count: g.count, ...(verdict.stray.length ? { alsoSeenIn: verdict.stray } : {}) });
+      } else {
+        notShared.push({ ...sig, tenants: per.map((p) => ({ tenantId: p.tenantId, count: p.count })).sort((a, b) => b.count - a.count),
+          reason: verdict.independent ? "each tenant fails against its own outside host: separate customer problems" : `only one tenant has ${Math.ceil(verdict.threshold)} or more; the others have a few matching errors` });
+      }
+    }
+    sharedFailures.sort((a, b) => b.tenants.length - a.tenants.length || b.count - a.count);
     this.audit({ tool: "get_tenant_risk", source: source.name, filters: { service }, window, tenants: tenants.length }); // counts only, no log contents
     const anyRows = tenants.some((t) => t.totalRecords > 0);
     return {
@@ -243,7 +261,8 @@ export class LogService {
       window: { from: window.from.toISOString(), to: window.to.toISOString() },
       ranking: "error rate: warn/error records or HTTP status >= 400, as a percent of all records in the window",
       tenants,
-      sharedFailures, // same service + status + error code in two or more tenants
+      sharedFailures, // same service + status + error code in two or more tenants, each with enough failures
+      ...(notShared.length ? { notShared } : {}), // the same error in several tenants that does not point to the platform, and why
       ...(anyRows ? {} : { hint: s.newest ? `No logs in this window; the newest log in the source is ${s.newest}. Widen sinceMinutes or regenerate the sample logs.` : "The log source is empty." }),
     };
   }
@@ -378,7 +397,7 @@ export class LogService {
       records: def.records,
       oldest: def.oldest,
       newest: def.newest,
-      masking: "Emails, IP addresses, bearer tokens/JWTs, API keys and card numbers are replaced with [EMAIL], [IP], [TOKEN], [API_KEY], [CARD] before any output.",
+      masking: "Emails, IPv4 and IPv6 addresses, phone numbers, bearer tokens, JWTs and Basic credentials, API keys and card numbers are replaced with [EMAIL], [IP], [PHONE], [TOKEN], [API_KEY], [CARD] before any output.",
     };
   }
 }

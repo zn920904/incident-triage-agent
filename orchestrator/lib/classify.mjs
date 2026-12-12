@@ -6,6 +6,12 @@
 export const OUTAGE_RATE = 50; // percent: most requests fail, the core function is unavailable
 export const DEGRADED_RATE = 1; // percent: a visible share fails, a retry or workaround may work
 
+// A failure is shared (platform) when two or more tenants each have enough of it, and the tenants do not each fail
+// against their own outside host. Same rule and numbers as sharedScope in servers/log-mcp/src/classify.ts
+// (get_tenant_risk's sharedFailures); change both together.
+export const SHARED_MIN = 3; // at least this many matching failures for another tenant to count
+export const SHARED_SHARE = 0.1; // ... and at least this share of the reporting tenant's count
+
 // Two groups describe the same failure when service, HTTP status and error code all match
 const sameSignature = (a, b) =>
   a.service === b.service && (a.status ?? null) === (b.status ?? null) && (a.errorCode ?? null) === (b.errorCode ?? null);
@@ -28,13 +34,24 @@ export function classify(tenantId, summaries) {
   const group = topGroup(own);
   if (!group) return { scope: "none", tenantId, tier: own?.tier, reason: "No errors in this window for this tenant and service." };
 
-  // Which tenants show the same signature? Two or more means a shared (platform) cause.
-  const affectedTenants = Object.entries(summaries)
-    .filter(([, s]) => (s?.groups ?? []).some((g) => sameSignature(g, group)))
-    .map(([id]) => id)
-    .sort();
+  // Which tenants show the same signature, and how much of it?
+  const threshold = Math.max(SHARED_MIN, SHARED_SHARE * group.count);
+  const matching = Object.entries(summaries)
+    .map(([id, s]) => ({ id, g: (s?.groups ?? []).find((x) => sameSignature(x, group)) }))
+    .filter((m) => m.g);
+  const counted = matching.filter((m) => m.id === tenantId || m.g.count >= threshold); // the reporting tenant always counts
+  const strayTenants = matching.filter((m) => !counted.includes(m)).map((m) => m.id).sort();
+  // tenants that each fail only against their own outside host have separate customer problems
+  const hostsOf = (m) => (m.g.upstreams ?? []).map((u) => u.host);
+  const allOutside = counted.every((m) => (m.g.upstreams ?? []).length > 0 && m.g.upstreams.every((u) => u.outside));
+  const hosts = counted.flatMap(hostsOf);
+  const independent = counted.length >= 2 && allOutside && new Set(hosts).size === hosts.length;
+  const affectedTenants = (independent ? counted.filter((m) => m.id === tenantId) : counted).map((m) => m.id).sort();
   const scope = affectedTenants.length >= 2 ? "platform" : "single-tenant";
-  const { rate, impact } = impactFor(group.count, own.totalRecords);
+  let { rate, impact } = impactFor(group.count, own.totalRecords);
+  // warnings with no failed request (deliveries that arrive late, a backlog) leave the service usable: at most degraded
+  const warningOnly = group.level === "warn" && (group.status === undefined || group.status < 400);
+  if (warningOnly && impact === "outage") impact = "degraded";
 
   return {
     scope,
@@ -46,14 +63,26 @@ export function classify(tenantId, summaries) {
     totalRecords: own.totalRecords,
     failureRate: rate,
     impact,
+    ...(warningOnly ? { impactNote: "warnings only (no failed requests): at most degraded" } : {}),
+    ...(strayTenants.length ? { strayTenants } : {}), // a few matching errors elsewhere, too few to count
+    ...(independent ? { separateCustomerEndpoints: counted.map((m) => m.id).sort() } : {}),
     firstSeen: group.firstSeen,
     lastSeen: group.lastSeen,
     docsQuery: group.docsQuery,
     reason:
       scope === "platform"
         ? `${affectedTenants.length} tenants show the same ${group.service} ${group.status ?? group.errorCode ?? group.level} errors: a shared (platform) cause is likely.`
-        : `Only ${tenantId} shows these errors: likely client-side or tenant configuration. Confirm with the runbook before blaming the customer.`,
+        : independent
+          ? `${counted.map((m) => m.id).sort().join(" and ")} show the same errors, but each against its own outside host: separate customer problems, not a shared cause. Confirm with the runbook before blaming the customer.`
+          : `Only ${tenantId} shows these errors${strayTenants.length ? ` (${strayTenants.join(", ")}: too few to count)` : ""}: likely client-side or tenant configuration. Confirm with the runbook before blaming the customer.`,
   };
+}
+
+// The document to follow: the best runbook or FAQ in the results. A postmortem describes one past incident; it is
+// background, used only when nothing else matched.
+export function pickRunbook(results) {
+  const list = results ?? [];
+  return list.find((d) => d.type !== "postmortem") ?? list[0] ?? null;
 }
 
 // Jira text query for "is this already tracked?": a service keyword plus the status code.

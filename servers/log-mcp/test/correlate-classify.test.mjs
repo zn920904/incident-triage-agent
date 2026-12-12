@@ -2,7 +2,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -12,7 +12,7 @@ import { OciLqlMockSource } from "../dist/sources/oci-lql-mock.js";
 import { ElkLogSource } from "../dist/sources/elk.js";
 import { LogService, loadTenants, resolveWindow } from "../dist/logs.js";
 import { DeployHistory } from "../dist/deploys.js";
-import { classifyGroup, isPlatformHost, sideFor } from "../dist/classify.js";
+import { classifyGroup, isPlatformHost, sharedScope, sideFor } from "../dist/classify.js";
 import { startFakeEs } from "../test-support/fake-es.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
@@ -193,5 +193,58 @@ test("MCP server over stdio: the two new tools are read-only, take a source, and
     }
   } finally {
     await client.close();
+  }
+});
+
+test("TLS and certificate failures are an unreachable upstream, by error code or by message", () => {
+  const g = (o) => ({ service: "webhooks", level: "error", upstreams: [], messages: [], ...o });
+  assert.deepEqual(classifyGroup(g({ errorCode: "ERR_TLS_HANDSHAKE" })), { category: "upstream_unreachable", evidence: ["error code ERR_TLS_HANDSHAKE (TLS)"] });
+  assert.equal(classifyGroup(g({ errorCode: "ERR_CERT_EXPIRED" })).category, "upstream_unreachable");
+  assert.equal(classifyGroup(g({ messages: ["x509: certificate signed by unknown authority"] })).category, "upstream_unreachable");
+  assert.equal(classifyGroup(g({ messages: ["SSL handshake failed with peer"] })).category, "upstream_unreachable");
+  assert.equal(classifyGroup(g({ messages: ["certificate rotation scheduled for Friday"] })).category, "unknown"); // the word alone is not a failure
+});
+
+test("a failure is shared only with enough of it in each tenant, and not each against its own outside host", () => {
+  const t = (tenantId, count, upstreams = []) => ({ tenantId, count, upstreams });
+  assert.equal(sharedScope([t("a", 60), t("b", 1)], 60).shared, false); // one stray error
+  assert.deepEqual(sharedScope([t("a", 60), t("b", 1)], 60).stray, [{ tenantId: "b", count: 1 }]);
+  assert.equal(sharedScope([t("a", 25), t("b", 2)], 25).shared, false); // two are still noise
+  assert.equal(sharedScope([t("a", 10), t("b", 2)], 10).shared, false); // a small incident: the floor of 3 still applies
+  assert.equal(sharedScope([t("a", 25), t("b", 5), t("c", 4), t("d", 3)], 25).shared, true); // uneven but real
+  assert.equal(sharedScope([t("a", 200), t("b", 15)], 200).shared, false); // under a tenth of the largest
+  const own = sharedScope([t("a", 60, ["hooks.acme.example"]), t("d", 60, ["hooks.tenant-d.example"])], 60);
+  assert.equal(own.independent, true);
+  assert.equal(own.shared, false);
+  assert.equal(sharedScope([t("a", 60, ["edge-gateway"]), t("d", 60, ["edge-gateway"])], 60).shared, true); // a platform host
+  assert.equal(sharedScope([t("a", 60, ["api.provider.example"]), t("d", 60, ["api.provider.example"])], 60).shared, true); // the same outside provider
+  assert.equal(sharedScope([t("a", 10), t("b", 10)], 10).shared, true); // no upstream to go on: shared
+});
+
+test("get_tenant_risk lists look-alikes that are not shared, with the reason, and summaries name the upstream", async () => {
+  const dir2 = mkdtempSync(join(tmpdir(), "log-mcp-shared-"));
+  try {
+    const f = join(dir2, "logs.jsonl");
+    const now = Date.now();
+    const rec = (tenant, i, host) => ({ requestId: `req_${tenant}${i}`, timestamp: new Date(now - (i + 1) * 60_000).toISOString(), tenant_id: tenant, service: "webhooks", level: "error", status: 502, errorCode: "502", upstream: host, message: "upstream connect error (502)" });
+    const rows = [...Array.from({ length: 20 }, (_, i) => rec("tenant-a", i, "hooks.acme.example")), rec("tenant-b", 1, "hooks.b.example"),
+      ...Array.from({ length: 20 }, (_, i) => rec("tenant-c", i, "hooks.c.example")), ...Array.from({ length: 20 }, (_, i) => rec("tenant-d", i, "hooks.c.example"))];
+    writeFileSync(f, rows.map((r) => JSON.stringify(r)).join("\n"));
+    const svc = new LogService(new JsonlLogSource(f), loadTenants(TENANTS));
+    const w = resolveWindow({ sinceMinutes: 1440 });
+    const r = await svc.tenantRisk(w);
+    // a and c/d: a has its own host; c and d share one outside host, so with a they are not "each its own"
+    assert.equal(r.sharedFailures.length, 1);
+    assert.deepEqual(r.sharedFailures[0].tenants, ["tenant-a", "tenant-c", "tenant-d"]);
+    assert.deepEqual(r.sharedFailures[0].alsoSeenIn, [{ tenantId: "tenant-b", count: 1 }]);
+    const s = await svc.errorSummary("tenant-a", w);
+    assert.deepEqual(s.groups[0].upstreams, [{ host: "hooks.acme.example", outside: true, count: 20 }]);
+    // two tenants, each its own outside host: not shared, and said why
+    writeFileSync(f, [...Array.from({ length: 20 }, (_, i) => rec("tenant-a", i, "hooks.acme.example")), ...Array.from({ length: 20 }, (_, i) => rec("tenant-d", i, "hooks.d.example"))].map((x) => JSON.stringify(x)).join("\n"));
+    const r2 = await new LogService(new JsonlLogSource(f), loadTenants(TENANTS)).tenantRisk(w);
+    assert.equal(r2.sharedFailures.length, 0);
+    assert.match(r2.notShared[0].reason, /each tenant fails against its own outside host/);
+  } finally {
+    rmSync(dir2, { recursive: true, force: true });
   }
 });

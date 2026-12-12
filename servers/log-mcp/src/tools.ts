@@ -23,7 +23,7 @@ async function guarded<T>(fn: () => Promise<T>) {
 
 // Reading logs writes only an audit line, never changes data: read-only for clients
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, openWorldHint: false } as const;
-const MASKING = "PII (emails, IPs, tokens, API keys, card numbers) is replaced with placeholders such as [EMAIL] before results are returned.";
+const MASKING = "PII (emails, IPs, phone numbers, tokens and Basic credentials, API keys, card numbers) is replaced with placeholders such as [EMAIL] before results are returned.";
 
 // runtime can be injected by tests; production uses the default (rate limits, structured logs, caller identity)
 export function registerTools(server: McpServer, logs: LogService, runtime: ToolRuntime = defaultRuntime, deploys = new DeployHistory([])): void {
@@ -83,7 +83,7 @@ export function registerTools(server: McpServer, logs: LogService, runtime: Tool
   server.registerTool(
     "get_tenant_risk",
     {
-      description: "Internal overview for support engineers: every tenant in one call, ranked by error rate in a time window, with record and error counts, 5xx count, the top error (service + status + error code), minutes since the latest error and sharedFailures (the same failure in two or more tenants, which points to a platform problem). Returns counts only, never log lines. Use it for questions about the whole platform (\"which tenants are hurting right now?\") or to compare tenants before calling a failure platform-wide; use get_error_summary for one tenant's details. as_of is the newest log in the source: say the figures are as of that time. Never quote one tenant's figures to another tenant.",
+      description: "Internal overview for support engineers: every tenant in one call, ranked by error rate in a time window, with record and error counts, 5xx count, the top error (service + status + error code), minutes since the latest error and sharedFailures (the same failure in two or more tenants, each with at least 3 failures and a tenth of the largest count, and not each against its own outside host: a platform problem). notShared lists look-alikes that are not shared, with the reason. Returns counts only, never log lines. Use it for questions about the whole platform (\"which tenants are hurting right now?\") or to compare tenants before calling a failure platform-wide; use get_error_summary for one tenant's details. as_of is the newest log in the source: say the figures are as of that time. Never quote one tenant's figures to another tenant.",
       annotations: READ_ONLY,
       inputSchema: {
         service: z.string().trim().toLowerCase().max(50).optional().describe("Only this service, e.g. webhooks"),

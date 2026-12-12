@@ -1,0 +1,313 @@
+{
+  "note": "Scores of the first run, before any rule was changed (main set: commit 6b4a088; holdout: commit f387f4c). Saved once from that run's results.json; npm run eval never changes it.",
+  "summary": {
+    "incidents": {
+      "incidents": 20,
+      "scope": "18/20",
+      "category": "19/20",
+      "side": "12 right, 0 wrong, 8 abstained",
+      "deployLead": "20/20 (precision 4/4, recall 4/4)",
+      "runbook": "18/20",
+      "priority": "19/20",
+      "piiLeaks": "3 raw value(s) in 1 incident(s)",
+      "parity": "20/20"
+    },
+    "holdout": {
+      "incidents": 5,
+      "scope": "4/5",
+      "category": "4/5",
+      "side": "3 right, 0 wrong, 2 abstained",
+      "deployLead": "5/5 (precision 1/1, recall 1/1)",
+      "runbook": "5/5",
+      "priority": "4/5",
+      "piiLeaks": "4 raw value(s) in 1 incident(s)",
+      "parity": "5/5"
+    }
+  },
+  "rows": {
+    "c01-webhook-endpoint-502": {
+      "check": {
+        "scope": true,
+        "category": true,
+        "side": true,
+        "deployLead": true,
+        "runbook": true,
+        "priority": true
+      },
+      "leaked": []
+    },
+    "c02-rate-limit-429": {
+      "check": {
+        "scope": true,
+        "category": true,
+        "side": true,
+        "deployLead": true,
+        "runbook": true,
+        "priority": true
+      },
+      "leaked": []
+    },
+    "c03-sso-callback-timeout": {
+      "check": {
+        "scope": true,
+        "category": true,
+        "side": true,
+        "deployLead": true,
+        "runbook": true,
+        "priority": true
+      },
+      "leaked": []
+    },
+    "c04-tls-handshake": {
+      "check": {
+        "scope": true,
+        "category": false,
+        "side": true,
+        "deployLead": true,
+        "runbook": true,
+        "priority": true
+      },
+      "leaked": []
+    },
+    "c05-csv-export-timeout": {
+      "check": {
+        "scope": true,
+        "category": true,
+        "side": "abstain",
+        "deployLead": true,
+        "runbook": true,
+        "priority": true
+      },
+      "leaked": []
+    },
+    "n01-stray-error-other-tenant": {
+      "check": {
+        "scope": false,
+        "category": true,
+        "side": true,
+        "deployLead": true,
+        "runbook": true,
+        "priority": true
+      },
+      "leaked": []
+    },
+    "n02-two-customers-down": {
+      "check": {
+        "scope": false,
+        "category": true,
+        "side": true,
+        "deployLead": true,
+        "runbook": true,
+        "priority": true
+      },
+      "leaked": []
+    },
+    "n03-concurrent-platform-incident": {
+      "check": {
+        "scope": true,
+        "category": true,
+        "side": true,
+        "deployLead": true,
+        "runbook": true,
+        "priority": true
+      },
+      "leaked": []
+    },
+    "p01-payments-deploy-500": {
+      "check": {
+        "scope": true,
+        "category": true,
+        "side": true,
+        "deployLead": true,
+        "runbook": true,
+        "priority": true
+      },
+      "leaked": []
+    },
+    "p02-gateway-503": {
+      "check": {
+        "scope": true,
+        "category": true,
+        "side": true,
+        "deployLead": true,
+        "runbook": true,
+        "priority": true
+      },
+      "leaked": []
+    },
+    "p03-queue-backlog": {
+      "check": {
+        "scope": true,
+        "category": true,
+        "side": "abstain",
+        "deployLead": true,
+        "runbook": false,
+        "priority": false
+      },
+      "leaked": []
+    },
+    "p04-reindex-stalled": {
+      "check": {
+        "scope": true,
+        "category": true,
+        "side": "abstain",
+        "deployLead": true,
+        "runbook": true,
+        "priority": true
+      },
+      "leaked": []
+    },
+    "p05-auth-deploy-504": {
+      "check": {
+        "scope": true,
+        "category": true,
+        "side": true,
+        "deployLead": true,
+        "runbook": true,
+        "priority": true
+      },
+      "leaked": []
+    },
+    "t01-deploy-after-start": {
+      "check": {
+        "scope": true,
+        "category": true,
+        "side": "abstain",
+        "deployLead": true,
+        "runbook": true,
+        "priority": true
+      },
+      "leaked": []
+    },
+    "t02-deploy-30h-before": {
+      "check": {
+        "scope": true,
+        "category": true,
+        "side": "abstain",
+        "deployLead": true,
+        "runbook": true,
+        "priority": true
+      },
+      "leaked": []
+    },
+    "t03-short-window-old-start": {
+      "check": {
+        "scope": true,
+        "category": true,
+        "side": true,
+        "deployLead": true,
+        "runbook": true,
+        "priority": true
+      },
+      "leaked": []
+    },
+    "t04-other-service-deploy": {
+      "check": {
+        "scope": true,
+        "category": true,
+        "side": "abstain",
+        "deployLead": true,
+        "runbook": true,
+        "priority": true
+      },
+      "leaked": []
+    },
+    "u01-null-pointer": {
+      "check": {
+        "scope": true,
+        "category": true,
+        "side": "abstain",
+        "deployLead": true,
+        "runbook": true,
+        "priority": true
+      },
+      "leaked": []
+    },
+    "u02-disk-warning": {
+      "check": {
+        "scope": true,
+        "category": true,
+        "side": "abstain",
+        "deployLead": true,
+        "runbook": false,
+        "priority": true
+      },
+      "leaked": []
+    },
+    "x01-pii-formats": {
+      "check": {
+        "scope": true,
+        "category": true,
+        "side": true,
+        "deployLead": true,
+        "runbook": true,
+        "priority": true
+      },
+      "leaked": [
+        "2001:db8::7334",
+        "+1 415 555 0134",
+        "dXNlcjpwYXNzd29yZA=="
+      ]
+    },
+    "h01-two-stray-sso-errors": {
+      "check": {
+        "scope": false,
+        "category": true,
+        "side": true,
+        "deployLead": true,
+        "runbook": true,
+        "priority": true
+      },
+      "leaked": []
+    },
+    "h02-cert-expired": {
+      "check": {
+        "scope": true,
+        "category": false,
+        "side": true,
+        "deployLead": true,
+        "runbook": true,
+        "priority": true
+      },
+      "leaked": []
+    },
+    "h03-real-platform-uneven": {
+      "check": {
+        "scope": true,
+        "category": true,
+        "side": true,
+        "deployLead": true,
+        "runbook": true,
+        "priority": true
+      },
+      "leaked": []
+    },
+    "h04-delayed-deliveries": {
+      "check": {
+        "scope": true,
+        "category": true,
+        "side": "abstain",
+        "deployLead": true,
+        "runbook": true,
+        "priority": false
+      },
+      "leaked": []
+    },
+    "h05-pii-more-formats": {
+      "check": {
+        "scope": true,
+        "category": true,
+        "side": "abstain",
+        "deployLead": true,
+        "runbook": true,
+        "priority": true
+      },
+      "leaked": [
+        "fe80::1ff:fe23:4567:890a",
+        "(415) 555-0199",
+        "+44 20 7946 0958",
+        "Zm9vOmJhcg=="
+      ]
+    }
+  }
+}
