@@ -45,7 +45,7 @@ export async function setup() {
   return {
     register(server: McpServer) {
       registerTools(server, logs, undefined, deploys);
-      registerMetricTools(server, metrics);
+      registerMetricTools(server, metrics, { logs, deploys });
       registerResources(server, logs, metrics);
     },
     health: async () => { // the source answers and still holds records; counts only, no log content

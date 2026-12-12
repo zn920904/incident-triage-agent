@@ -37,6 +37,18 @@ export class MetricsService {
     appendFileSync(this.auditFile, JSON.stringify({ timestamp: new Date().toISOString(), caller: currentCaller(), ...entry }) + "\n");
   }
 
+  /** Raw points for one series, after the same tenant and service checks as serviceMetrics. */
+  async series(p: { service: string; tenantId?: string; window: Window; step: Step; source?: string }) {
+    if (p.tenantId && !this.tenantIds.has(p.tenantId)) throw new UnknownTenantError(p.tenantId);
+    const source = this.pick(p.source);
+    const stats = await source.stats();
+    if (!stats.services.includes(p.service)) {
+      throw new UnknownServiceError(`No metrics for service "${p.service}". Services with metrics: ${stats.services.join(", ")}.`);
+    }
+    const q = { service: p.service, tenantId: p.tenantId, from: p.window.from, to: p.window.to, step: p.step };
+    return { source: source.name, points: await source.query(q), nativeQuery: source.explain?.(q) };
+  }
+
   async serviceMetrics(p: { service: string; tenantId?: string; window: Window; step?: Step; source?: string }) {
     if (p.tenantId && !this.tenantIds.has(p.tenantId)) throw new UnknownTenantError(p.tenantId);
     const source = this.pick(p.source);

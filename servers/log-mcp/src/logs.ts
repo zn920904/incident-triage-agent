@@ -7,6 +7,7 @@ import { currentCaller } from "./shared/observability.js";
 import { REQUEST_ID, TENANT_ID, type Level, type LogRecord, type LogSource } from "./sources/types.js";
 import { classifyGroup, isPlatformHost, sharedScope, sideFor, type GroupFacts } from "./classify.js";
 import type { DeployHistory } from "./deploys.js";
+import { fingerprint, keyFrames, owner, parseStack } from "./stack.js";
 
 export interface Tenant { id: string; name: string; tier: string }
 
@@ -373,6 +374,64 @@ export class LogService {
       rules: "Category from HTTP status, error code, upstream host and latency first; message words only when those say nothing; unknown when no rule matched. Whether other tenants have the same failure: get_tenant_risk.",
       groups: out,
       ...(out.length ? {} : { hint: await this.emptyHint(source, tenantId, window) }),
+    };
+  }
+
+  // The 5xx failures of one service across tenants, for correlate_metrics: stack-trace groups by fingerprint, when
+  // the first 5xx after a time happened, and the upstream hosts the failures went to. Reads each known tenant's logs
+  // separately (every query stays tenant-scoped) and returns code and counts. The exception message, which may carry
+  // a tenant's data, is returned only for the focus tenant's own records, never across tenants.
+  async serviceFailures(service: string, window: Window, opts: { focusTenant?: string; firstAfter?: Date; sourceName?: string } = {}) {
+    if (opts.focusTenant) this.requireTenant(opts.focusTenant);
+    const source = this.pick(opts.sourceName);
+    type StackGroup = { fingerprint: string; exception: string; owner?: string; frames: string[]; count: number; tenants: Map<string, number>; firstSeen: string; lastSeen: string; message?: string };
+    const groups = new Map<string, StackGroup>();
+    const upstreams = new Map<string, { count: number; outside: boolean }>();
+    let failures = 0;
+    let withStack = 0;
+    let firstAfter: string | undefined;
+    for (const t of this.tenants) {
+      const rows = await source.query({ tenantId: t.id, service, from: window.from, to: window.to }); // newest first
+      for (const r of rows) {
+        if ((r.status ?? 0) < 500) continue;
+        failures++;
+        if (opts.firstAfter && Date.parse(r.timestamp) >= opts.firstAfter.getTime() && (!firstAfter || r.timestamp < firstAfter)) firstAfter = r.timestamp;
+        if (r.upstream) {
+          const u = upstreams.get(r.upstream) ?? { count: 0, outside: !isPlatformHost(r.upstream) };
+          u.count++;
+          upstreams.set(r.upstream, u);
+        }
+        const parsed = r.stackTrace ? parseStack(r.stackTrace) : undefined;
+        if (!parsed) continue;
+        withStack++;
+        const fp = fingerprint(parsed);
+        const g: StackGroup = groups.get(fp) ?? { fingerprint: fp, exception: parsed.exception, owner: owner(parsed), frames: keyFrames(parsed).map((f) => `${f.className}.${f.method}(${f.location})`), count: 0, tenants: new Map(), firstSeen: r.timestamp, lastSeen: r.timestamp };
+        g.count++;
+        g.tenants.set(t.id, (g.tenants.get(t.id) ?? 0) + 1);
+        if (r.timestamp < g.firstSeen) g.firstSeen = r.timestamp;
+        if (r.timestamp > g.lastSeen) g.lastSeen = r.timestamp;
+        if (t.id === opts.focusTenant && g.message === undefined && parsed.message) g.message = maskText(parsed.message);
+        groups.set(fp, g);
+      }
+    }
+    this.audit({ tool: "correlate_metrics", source: source.name, ...(opts.focusTenant ? { tenantId: opts.focusTenant } : {}), filters: { service }, window, failures, stackGroups: groups.size });
+    return {
+      source: source.name,
+      failures,
+      withStack,
+      ...(firstAfter ? { firstFailureAfter: firstAfter } : {}),
+      upstreams: [...upstreams].map(([host, u]) => ({ host, outside: u.outside, count: u.count })).sort((a, b) => b.count - a.count),
+      stacks: [...groups.values()].sort((a, b) => b.count - a.count).map((g) => ({
+        fingerprint: g.fingerprint,
+        exception: g.exception,
+        ...(g.owner ? { codeOwner: g.owner } : { codeOwner: "library code only" }),
+        topFrames: g.frames,
+        count: g.count,
+        tenants: [...g.tenants].map(([tenantId, count]) => ({ tenantId, count })),
+        firstSeen: g.firstSeen,
+        lastSeen: g.lastSeen,
+        ...(g.message !== undefined ? { message: g.message } : {}),
+      })),
     };
   }
 

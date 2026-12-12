@@ -77,7 +77,7 @@ test("HTTP serves the same tools as stdio", async () => {
   const viaStdio = (await stdio.listTools()).tools.map((t) => t.name).sort();
   await stdio.close();
   assert.deepEqual(viaHttp, viaStdio);
-  assert.equal(viaHttp.length, 7);
+  assert.equal(viaHttp.length, 8);
 });
 
 test("a read-only call works over HTTP", async () => {

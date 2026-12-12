@@ -1,6 +1,10 @@
 // Tests for scripts/seed-elk.mjs against the fake Elasticsearch in servers/log-mcp/test-support (no Docker).
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { MAPPING, ROLE, seed, settingsFrom } from "./seed-elk.mjs";
 import { startFakeEs } from "../servers/log-mcp/test-support/fake-es.mjs";
 
@@ -60,5 +64,21 @@ test("a wrong superuser password is reported, not retried until the timeout", as
     await assert.rejects(seed(settingsFrom(env(es.url, { ELASTIC_PASSWORD: "wrong" })), records, quiet), /rejected ELASTIC_PASSWORD/);
   } finally {
     await es.close();
+  }
+});
+
+// The mapping is strict, so a field the generator writes but the mapping lacks would make the whole load fail.
+// Needs servers/log-mcp built (npm run setup does it).
+test("every field the log generator writes is in the mapping, and the stack trace is stored but not searchable", () => {
+  const dir = mkdtempSync(join(tmpdir(), "seed-fields-"));
+  try {
+    const out = join(dir, "logs.jsonl");
+    execFileSync(process.execPath, [resolve(import.meta.dirname, "..", "servers", "log-mcp", "dist", "generate.js"), "--out", out], { stdio: "pipe" });
+    const fields = new Set(readFileSync(out, "utf8").trim().split("\n").flatMap((l) => Object.keys(JSON.parse(l))));
+    assert.ok(fields.has("stackTrace"));
+    for (const f of fields) assert.ok(f in MAPPING.properties, `${f} is written by the generator but missing from the mapping`);
+    assert.equal(MAPPING.properties.stackTrace.index, false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

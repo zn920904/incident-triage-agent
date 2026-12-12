@@ -21,6 +21,7 @@ export interface LogRecord {
   upstream?: string; // upstream host or URL
   userEmail?: string; // PII
   clientIp?: string; // PII
+  stackTrace?: string; // Java-style trace for failures the platform's own code threw; masked like any text
 }
 
 // tenantId is required by the type and checked again at runtime by every adapter

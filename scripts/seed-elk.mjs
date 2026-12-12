@@ -38,6 +38,7 @@ export const MAPPING = {
     upstream: { type: "keyword" },
     userEmail: { type: "keyword", index: false, doc_values: false },
     clientIp: { type: "keyword", index: false, doc_values: false },
+    stackTrace: { type: "text", index: false }, // returned for fingerprinting, never searched
   },
 };
 

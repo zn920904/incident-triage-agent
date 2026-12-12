@@ -62,11 +62,21 @@ for (let i = 0; i < 20; i++) {
     message: `auth_callback_timeout after 30000ms for user${i}@tenant-a.example from 198.51.100.${10 + i}; Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyJHtpfSJ9.c2lnbmF0dXJlLXRlc3Q` });
 }
 
+// The payments-api v2.3 client times out against the provider; the platform's own code throws, so each 500 carries
+// a stack trace (no random numbers, so the records keep every other field exactly as before)
+const PROVIDER_TIMEOUT_STACK = [
+  "com.example.payments.provider.ProviderTimeoutException: provider call exceeded 5000 ms",
+  "\tat com.example.payments.provider.V4Client.charge(V4Client.java:212)",
+  "\tat com.example.payments.ChargeService.capture(ChargeService.java:88)",
+  "\tat com.example.payments.api.PaymentsController.create(PaymentsController.java:41)",
+  "\tat org.springframework.web.servlet.FrameworkServlet.service(FrameworkServlet.java:883)",
+].join("\n");
+
 // INC-5: payments 500 for all tenants since a deploy two days ago (~5% of payments)
 for (const tenant of TENANTS) {
   for (let i = 0; i < 12; i++) {
     add({ timestamp: at(rand() * 48 * HOUR), tenant_id: tenant, service: "payments-api", level: "error", method: "POST", route: "/v1/payments", status: 500, errorCode: "500", latencyMs: Math.round(5000 + rand() * 3000),
-      message: `ProviderTimeout charging card 4242 4242 4242 4242 for billing@${tenant}.example (api_key=sk_live_51Hx${id("k").slice(2)}) after deploy v2.3` });
+      message: `ProviderTimeout charging card 4242 4242 4242 4242 for billing@${tenant}.example (api_key=sk_live_51Hx${id("k").slice(2)}) after deploy v2.3`, stackTrace: PROVIDER_TIMEOUT_STACK });
   }
 }
 

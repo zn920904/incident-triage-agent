@@ -177,7 +177,10 @@ test("http: the API key's name is the caller in the server log and the audit fil
   } finally { await h.stop(); }
   const audit = readJsonl(auditFile).at(-1);
   assert.deepEqual([audit.caller, audit.tenantId], ["triage-bot", "tenant-b"]);
-  assert.ok(readJsonl(serverLog).some((e) => e.message === "tool_call_success" && e.tool === "get_error_summary" && e.caller === "triage-bot"));
+  // the server log is written through a stream: wait for the line (up to 2 s) instead of reading once
+  const logged = () => readJsonl(serverLog).some((e) => e.message === "tool_call_success" && e.tool === "get_error_summary" && e.caller === "triage-bot");
+  for (let i = 0; i < 40 && !logged(); i++) await new Promise((r) => setTimeout(r, 50));
+  assert.ok(logged());
 });
 
 test("http: a malformed MCP_API_KEYS stops the server before it listens", () => {

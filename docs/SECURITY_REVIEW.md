@@ -197,6 +197,33 @@ The OCI Logging mock turns each query into an LQL-style string and runs that str
 | Interpolation in the quantile (return the bucket's upper bound) | the quantile test fails |
 | Per-interval histograms in the mock's percentile | 3 tests fail, including parity with the file |
 
+## Correlating metrics, stack traces and deploys
+
+`correlate_metrics` reads every tenant's logs for one service and makes a claim (platform or customer) that an engineer may repeat to a customer.
+
+| Rule | Where |
+|---|---|
+| Each tenant's logs are read with its own tenant-scoped query; the answer holds code (exception class, frames), counts and hosts | `LogService.serviceFailures` |
+| Exception messages are returned only for the focus tenant's own records, masked | same |
+| A stack decides only if it is new since the failure began; one seen before is reported as a known error | `verdict` in `servers/log-mcp/src/correlate.ts` |
+| The service whose code threw comes from the top platform frame; a library-only trace decides nothing | `owner` in `stack.ts`, `verdict` |
+| A deploy is a lead only if it finished in the 24 hours before the failure began; the verdict says "a lead, not proof" | `DeployHistory.leadFor`, `verdict` |
+| 5xx and latency onsets are found apart, so a slow backlog does not move a failure's start | `findOnset` |
+| The Elasticsearch mapping stores `stackTrace` without indexing it; a generator field missing from the strict mapping fails a test | `scripts/seed-elk.mjs`, `scripts/seed-elk.test.mjs` |
+
+| Rule removed | Result |
+|---|---|
+| Messages for the focus tenant only | "exception messages are shown only for the focus tenant …" fails: tenant-a's call would show other tenants' messages |
+| Line numbers left out of the fingerprint | the fingerprint test fails: a rebuild would split one failure into two groups |
+| The top platform frame as owner (use the bottom one) | the owner test fails: search's exception, thrown through public-api, would be blamed on public-api |
+| "New since the failure began" (every stack counts) | a verdict test fails: a known error would be called the regression |
+| The service's own code (any new stack is the service's) | the other-service verdict test fails |
+| A deploy needed for "platform (deploy lead)" | a verdict test fails |
+| The outside-host rule | 3 tests fail, including INC-7 end to end |
+| Merging nearby bad hours (gap rule) | 5 tests fail, including INC-5 and INC-7 end to end |
+| Keeping 5xx and latency apart | 4 tests fail, including INC-7: tenant-d's backlog would move the start of tenant-a's 502s |
+| `stackTrace` in the Elasticsearch mapping | "every field the log generator writes is in the mapping …" fails |
+
 ## Request correlation and failure classification
 
 `correlate_request` takes a request ID from the model, and `classify_failure` makes a claim (where the problem sits) that an engineer may repeat to a customer.
@@ -223,10 +250,10 @@ Every read has a size limit set in the schema, so one call cannot return an unbo
 
 | Tool | Limit | Over the limit |
 |---|---|---|
-| `search_logs`, `get_error_summary`, `get_tenant_risk`, `list_deploys`, `correlate_request`, `classify_failure`, `get_service_metrics` | window at most 7 days (`sinceMinutes` ≤ 10080); `get_service_metrics` at most 120 points by default; `search_logs` at most 100 records; `correlate_request` at most 100 timeline records | JSON-RPC -32602 before the handler runs |
+| `search_logs`, `get_error_summary`, `get_tenant_risk`, `list_deploys`, `correlate_request`, `classify_failure`, `get_service_metrics`, `correlate_metrics` | window at most 7 days (`sinceMinutes` ≤ 10080); `get_service_metrics` at most 120 points by default; `search_logs` at most 100 records; `correlate_request` at most 100 timeline records | JSON-RPC -32602 before the handler runs |
 | `get_doc` | at most 120 body lines per call; `start` and `next` page through the rest | -32602 for `lines` over 120; a tool error naming the valid range for `start` past the end |
 | `list_deploys` | `service` must be one that has deploys (enum built from the history) | -32602 listing the valid services |
 
 ## Test counts after this review
 
-Log-MCP 75, Docs-MCP 34, Jira-MCP 38, Email-MCP 27, orchestrator 14, repo scripts 15 (installer 10, seed 5): 203 in total. `npm run test:live` in Log-MCP adds 5 checks against a running Elasticsearch.
+Log-MCP 87, Docs-MCP 34, Jira-MCP 38, Email-MCP 27, orchestrator 14, repo scripts 16 (installer 10, seed 6): 216 in total. `npm run test:live` in Log-MCP adds 5 checks against a running Elasticsearch.
