@@ -2,17 +2,17 @@
 
 MCP server that lets Claude search one tenant's application logs at a time, with PII masked before anything leaves the server. Part of the [Incident Triage Agent](../../README.md).
 
-Reads synthetic logs from a local JSONL file (default) or from Elasticsearch (`LOG_SOURCE=elk`). Both implement the same `LogSource` interface, so the tools do not change with the backend. An OCI Logging mock is planned behind the same interface.
+Reads synthetic logs from a local JSONL file (default), from Elasticsearch (`LOG_SOURCE=elk`) or from an OCI Logging mock (`LOG_SOURCE=oci`). All three implement the same `LogSource` interface, so the tools do not change with the backend. `LOG_SOURCE` sets the default; `search_logs`, `get_error_summary` and `get_tenant_risk` take an optional `source` to read another one.
 
 ## Tools and resources
 
 | Name | Kind | What it does |
 |---|---|---|
-| `search_logs` | tool | One tenant's logs, newest first. Filters: service, level / minimum level, HTTP status, error code, free text, time window. Returns masked records and redaction counts. |
-| `get_error_summary` | tool | One tenant's errors in a window, grouped by service + status + error code: count, first/last seen, top routes, sample message, request IDs, and `docsQuery` for the runbook search. |
-| `get_tenant_risk` | tool | Every tenant in one call, ranked by error rate: record and error counts, 5xx count, top error, minutes since the latest error, and `sharedFailures` (the same failure in two or more tenants). Counts only, no log text. `as_of` is the newest log in the source. |
+| `search_logs` | tool | One tenant's logs, newest first. Filters: service, level / minimum level, HTTP status, error code, free text, time window. Returns masked records, redaction counts, the `source` that answered and its `nativeQuery`. Optional `source`. |
+| `get_error_summary` | tool | One tenant's errors in a window, grouped by service + status + error code: count, first/last seen, top routes, sample message, request IDs, and `docsQuery` for the runbook search. Optional `source`. |
+| `get_tenant_risk` | tool | Every tenant in one call, ranked by error rate: record and error counts, 5xx count, top error, minutes since the latest error, and `sharedFailures` (the same failure in two or more tenants). Counts only, no log text. `as_of` is the newest log in the source. Optional `source`. |
 | `list_deploys` | tool | Deploys in a window, newest first: service, version, previous version, status (`succeeded` or `rolled_back`), one-line summary, `minutesAgo`. Platform history, no tenant data. `service` must be one that has deploys (an enum built from the history). |
-| `logs://sources` | resource | Configured source, known tenants, data time range, masking rules |
+| `logs://sources` | resource | Every configured source (default first) with its query language, record count and time range; known tenants; masking rules |
 | `logs://tenants/{tenantId}/recent-errors` | resource template | Error summary for the last 24 hours; listable, with tenant completion |
 
 All four tools are marked `readOnlyHint`. Every time window is capped at 7 days by the schema (`sinceMinutes` 1–10080).
@@ -21,6 +21,8 @@ All four tools are marked `readOnlyHint`. Every time window is capped at 7 days 
 
 - **Tenant isolation in the adapter.** `LogQuery.tenantId` is required by the type, and the adapter throws if it is missing or malformed, so no tool can read across tenants by mistake. Tenant IDs must match `^tenant-[a-z0-9]+$` and be listed in `data/tenants.json`; unknown tenants are rejected.
 - **Elasticsearch, read-only and tenant-scoped twice.** The adapter builds every query itself with a `tenant_id` filter first, then checks each hit's tenant again and drops any that does not match. It connects as `triage_reader`, a user that can only read the log index. A query that matches more than 10,000 records is refused with a message to narrow the window, never cut short, since a cut would make every count wrong. When Elasticsearch is down or refuses the request, the tool returns a message that names the fix (start it, check the password, run the seed script) and never includes a credential; the server still starts, so it recovers once Elasticsearch is up.
+- **OCI Logging mock: the query string is what runs.** Each query is written as an LQL-style search (`search "triage/app-logs" | where data.tenant_id = 'tenant-a' and data.status = 502 | sort by datetime desc`), then parsed and run against the generated logs. Values are single-quoted with `'` doubled, so a value cannot close its quotes and add a condition; the parser also allows `or` only inside parentheses and only the five filter fields (no PII field). A query must name exactly one tenant with a plain top-level comparison, or it is refused. The time window is passed beside the query, as the OCI search API does. The string comes back as `nativeQuery` (masked like any other output) so an engineer can see exactly what ran.
+- **A source per call.** `source` is an enum of the configured sources, so a call cannot name one that does not exist. Every answer and every audit line names the source that answered. `logs://sources` lists each source with its query language, record count and time range; a source that cannot answer (Elasticsearch stopped) is listed with its error instead of failing the resource.
 - **PII masked with placeholders.** Emails, IPv4/IPv6 addresses, bearer tokens and JWTs, API keys (`sk_live_…`, `api_key=…`, `password: …`) and card numbers (Luhn-checked) become `[EMAIL]`, `[IP]`, `[TOKEN]`, `[API_KEY]`, `[CARD]` in every string field. Each response reports how many values of each kind were replaced.
 - **Search runs on masked text.** Free-text queries match the masked message, so a query cannot be used to test whether a given email or IP appears in the logs.
 - **Audit log.** Every query appends one line to `data/generated/log-access-audit.jsonl`: tool, tenant, filters, window, counts. Log contents are never written there.
@@ -37,7 +39,7 @@ All four tools are marked `readOnlyHint`. Every time window is capped at 7 days 
 npm install
 npm run build
 npm run generate  # sample logs in ../../data/generated/
-npm test          # 44 tests: masking, leak scan, tenant isolation, literal text search, summary, tenant risk, deploy history, audit, HTTP transport, stdout protocol check, stdio end-to-end, Elasticsearch adapter (against test-support/fake-es.mjs, no Docker)
+npm test          # 51 tests: masking, leak scan, tenant isolation, literal text search, summary, tenant risk, deploy history, audit, HTTP transport, stdout protocol check, stdio end-to-end, Elasticsearch adapter (against test-support/fake-es.mjs, no Docker), OCI Logging mock and per-call sources
 npm run test:live # against the real Elasticsearch, after "npm run seed-elk" in the repo root (reads .env)
 npm run inspect   # MCP Inspector
 ```
@@ -47,7 +49,7 @@ npm run inspect   # MCP Inspector
 | `LOG_FILE` | `<repo>/data/generated/app-logs.jsonl` | JSONL log records |
 | `TENANTS_FILE` | `<repo>/data/tenants.json` | Known tenants |
 | `LOG_AUDIT_FILE` | `<repo>/data/generated/log-access-audit.jsonl` | Query audit log |
-| `LOG_SOURCE` | `jsonl` | `jsonl` or `elk` |
+| `LOG_SOURCE` | `jsonl` | Default source: `jsonl`, `elk` or `oci`. The OCI Logging mock is always added (it reads `LOG_FILE`) |
 | `ES_URL` | `http://127.0.0.1:9200` | Elasticsearch, without credentials in the URL (refused) |
 | `ES_INDEX` | `app-logs` | Log index |
 | `ES_USERNAME` | `triage_reader` | Read-only user created by `scripts/seed-elk.mjs` |

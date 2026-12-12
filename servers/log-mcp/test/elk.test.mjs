@@ -77,7 +77,7 @@ test("summaries and the tenant ranking match between the two sources", async () 
   const tenants = loadTenants(TENANTS);
   const [onElk, onJsonl] = [new LogService(elk, tenants), new LogService(jsonl, tenants)];
   const w = resolveWindow({ sinceMinutes: 10_080 });
-  const strip = (s) => ({ ...s, groups: s.groups.map(({ lastSeenMinutesAgo, ...g }) => g) });
+  const strip = ({ source, nativeQuery, ...s }) => ({ ...s, groups: s.groups.map(({ lastSeenMinutesAgo, ...g }) => g) }); // source and nativeQuery differ by design
   assert.deepEqual(strip(await onElk.errorSummary("tenant-a", w)), strip(await onJsonl.errorSummary("tenant-a", w)));
   const rank = (r) => r.tenants.map((t) => [t.tenantId, t.errorRecords, t.errorRate]);
   assert.deepEqual(rank(await onElk.tenantRisk(w)), rank(await onJsonl.tenantRisk(w)));
@@ -127,7 +127,7 @@ test("more matches than one response can hold are refused, not silently cut", as
 test("LOG_SOURCE settings are checked at start-up", () => {
   assert.deepEqual(loadConfig({}).source, { kind: "jsonl" });
   assert.deepEqual(loadConfig({ LOG_SOURCE: "elk", ES_PASSWORD: "p" }).source, { kind: "elk", url: "http://127.0.0.1:9200", index: "app-logs", username: "triage_reader", password: "p" });
-  assert.throws(() => loadConfig({ LOG_SOURCE: "splunk" }), /jsonl or elk/);
+  assert.throws(() => loadConfig({ LOG_SOURCE: "splunk" }), /jsonl, elk or oci/);
   assert.throws(() => loadConfig({ LOG_SOURCE: "elk" }), /needs ES_PASSWORD/);
   assert.throws(() => loadConfig({ LOG_SOURCE: "elk", ES_PASSWORD: "p", ES_URL: "http://elastic:secret@127.0.0.1:9200" }), /must not contain credentials/);
   assert.throws(() => loadConfig({ LOG_SOURCE: "elk", ES_PASSWORD: "p", ES_URL: "file:///etc/passwd" }), /http:\/\/ or https:\/\//);

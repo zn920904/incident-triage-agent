@@ -41,6 +41,7 @@ export function buildQuery(q: LogQuery): Clause {
 export class ElkLogSource implements LogSource {
   readonly name = "elasticsearch";
   readonly description: string;
+  readonly queryLanguage = "Elasticsearch query DSL";
   private auth: string;
   private base: string;
 
@@ -74,6 +75,10 @@ export class ElkLogSource implements LogSource {
     if (type === "index_not_found_exception") throw new LogSourceUnavailableError(`Index ${this.opts.index} does not exist. Load the logs with the seed script (scripts/seed-elk.mjs).`);
     logger.error("elasticsearch_error", { status: res.status, type });
     throw new LogSourceUnavailableError(`Elasticsearch returned HTTP ${res.status}${type ? ` (${type})` : ""}.`);
+  }
+
+  explain(q: LogQuery): string {
+    return JSON.stringify(buildQuery(q).query); // the filter only; size and sort are fixed
   }
 
   async query(q: LogQuery): Promise<LogRecord[]> {

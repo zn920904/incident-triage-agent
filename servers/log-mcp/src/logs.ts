@@ -14,6 +14,12 @@ export class UnknownTenantError extends Error {
   }
 }
 
+export class UnknownSourceError extends Error {
+  constructor(name: string, known: string[]) {
+    super(`Unknown log source "${name}". Known sources: ${known.join(", ")}.`);
+  }
+}
+
 export interface Window { from: Date; to: Date }
 export interface SearchParams {
   tenantId: string;
@@ -25,6 +31,7 @@ export interface SearchParams {
   errorCode?: string;
   window: Window;
   limit: number;
+  source?: string; // a configured source name; the default source when absent
 }
 
 const MINUTE = 60_000;
@@ -56,9 +63,27 @@ export function loadTenants(path: string): Tenant[] {
 
 export class LogService {
   private tenantIds: Set<string>;
+  private bySource: Map<string, LogSource>;
+  readonly defaultSource: string; // the first source given: LOG_SOURCE
 
-  constructor(private source: LogSource, readonly tenants: Tenant[], private auditFile?: string) {
+  // One source, or several with the default first. Each call may pick a source by name.
+  constructor(source: LogSource | LogSource[], readonly tenants: Tenant[], private auditFile?: string) {
+    const list = Array.isArray(source) ? source : [source];
+    if (!list.length) throw new Error("LogService needs at least one log source");
+    this.bySource = new Map(list.map((x) => [x.name, x]));
+    if (this.bySource.size !== list.length) throw new Error("log source names must be unique");
+    this.defaultSource = list[0].name;
     this.tenantIds = new Set(tenants.map((t) => t.id));
+  }
+
+  sourceNames(): string[] {
+    return [...this.bySource.keys()];
+  }
+
+  private pick(name?: string): LogSource {
+    const s = this.bySource.get(name ?? this.defaultSource);
+    if (!s) throw new UnknownSourceError(String(name), this.sourceNames());
+    return s;
   }
 
   private requireTenant(id: string): void {
@@ -72,8 +97,8 @@ export class LogService {
     appendFileSync(this.auditFile, JSON.stringify({ timestamp: new Date().toISOString(), caller: currentCaller(), ...entry }) + "\n");
   }
 
-  private async emptyHint(tenantId: string, w: Window): Promise<string | undefined> {
-    const { newest } = await this.source.stats();
+  private async emptyHint(source: LogSource, tenantId: string, w: Window): Promise<string | undefined> {
+    const { newest } = await source.stats();
     if (newest && Date.parse(newest) < w.from.getTime()) {
       return `No logs in this window; the newest log in the source is ${newest}. Widen sinceMinutes or regenerate the sample logs.`;
     }
@@ -82,7 +107,10 @@ export class LogService {
 
   async search(p: SearchParams) {
     this.requireTenant(p.tenantId);
-    const rows = await this.source.query({ tenantId: p.tenantId, from: p.window.from, to: p.window.to, service: p.service, level: p.level, minLevel: p.minLevel, status: p.status, errorCode: p.errorCode });
+    const source = this.pick(p.source);
+    const q = { tenantId: p.tenantId, from: p.window.from, to: p.window.to, service: p.service, level: p.level, minLevel: p.minLevel, status: p.status, errorCode: p.errorCode };
+    const rows = await source.query(q);
+    const nativeQuery = source.explain?.(q);
     const needle = p.text?.trim().toLowerCase();
     const redactions: Redactions = {};
     const matched: LogRecord[] = [];
@@ -96,22 +124,27 @@ export class LogService {
     }
     const shown = matched.slice(0, p.limit).map((r) => maskDeep(r, redactions));
     // Mask the query too: an operator may paste an email or IP as search text
-    this.audit({ tool: "search_logs", tenantId: p.tenantId, filters: { text: p.text ? maskText(p.text) : undefined, service: p.service, level: p.level, minLevel: p.minLevel, status: p.status, errorCode: p.errorCode }, window: p.window, matched: matched.length, returned: shown.length, redactions });
+    this.audit({ tool: "search_logs", source: source.name, tenantId: p.tenantId, filters: { text: p.text ? maskText(p.text) : undefined, service: p.service, level: p.level, minLevel: p.minLevel, status: p.status, errorCode: p.errorCode }, window: p.window, matched: matched.length, returned: shown.length, redactions });
     return {
       tenantId: p.tenantId,
+      source: source.name,
+      // what the backend ran, masked like everything else (errorCode is free text); the text filter is applied after it
+      ...(nativeQuery ? { nativeQuery: maskText(nativeQuery) } : {}),
       window: { from: p.window.from.toISOString(), to: p.window.to.toISOString() },
       total: matched.length,
       returned: shown.length,
       redactions, // how many values of each PII kind were replaced in this response
       records: shown,
-      ...(matched.length ? {} : { hint: await this.emptyHint(p.tenantId, p.window) }),
+      ...(matched.length ? {} : { hint: await this.emptyHint(source, p.tenantId, p.window) }),
     };
   }
 
   // Errors = level warn/error or HTTP status >= 400, grouped by service + status + error code
-  async errorSummary(tenantId: string, window: Window, service?: string, tool = "get_error_summary") {
+  async errorSummary(tenantId: string, window: Window, service?: string, tool = "get_error_summary", sourceName?: string) {
     this.requireTenant(tenantId);
-    const rows = await this.source.query({ tenantId, from: window.from, to: window.to, service });
+    const source = this.pick(sourceName);
+    const q = { tenantId, from: window.from, to: window.to, service };
+    const rows = await source.query(q);
     const errors = rows.filter((r) => r.level === "error" || r.level === "warn" || (r.status ?? 0) >= 400);
     const groups = new Map<string, { service: string; status?: number; errorCode?: string; level: Level; count: number; firstSeen: string; lastSeen: string; routes: Map<string, number>; sample: LogRecord; requestIds: string[] }>();
     for (const r of errors) { // rows are newest first, so the first row seen is the latest
@@ -139,10 +172,13 @@ export class LogService {
       sampleRequestIds: g.requestIds,
       docsQuery: docsQuery(g.service, g.errorCode, g.status, g.sample.message, g.sample.latencyMs), // ready-made query for search_docs
     }));
-    this.audit({ tool, tenantId, filters: { service }, window, groups: list.length, redactions });
+    this.audit({ tool, source: source.name, tenantId, filters: { service }, window, groups: list.length, redactions });
     const t = this.tenants.find((x) => x.id === tenantId);
+    const nativeQuery = source.explain?.(q);
     return {
       tenantId,
+      source: source.name,
+      ...(nativeQuery ? { nativeQuery: maskText(nativeQuery) } : {}),
       tier: t?.tier, // support tier drives escalation in the runbooks; tools return it so the agent need not read a resource
       window: { from: window.from.toISOString(), to: window.to.toISOString() },
       totalRecords: rows.length,
@@ -150,18 +186,19 @@ export class LogService {
       errorRate: rows.length ? Math.round((errors.length / rows.length) * 1000) / 10 : 0, // percent, one decimal
       redactions,
       groups: list,
-      ...(rows.length ? {} : { hint: await this.emptyHint(tenantId, window) }),
+      ...(rows.length ? {} : { hint: await this.emptyHint(source, tenantId, window) }),
     };
   }
 
   // All tenants in one call, ranked by error rate, plus failures seen in more than one tenant.
   // A failure shared across tenants points to the platform; one tenant alone points to that tenant's setup.
-  async tenantRisk(window: Window, service?: string) {
-    const s = await this.source.stats();
+  async tenantRisk(window: Window, service?: string, sourceName?: string) {
+    const source = this.pick(sourceName);
+    const s = await source.stats();
     const shared = new Map<string, { service: string; status?: number; errorCode?: string; tenants: Set<string>; count: number }>();
     const tenants = [];
     for (const t of this.tenants) {
-      const rows = await this.source.query({ tenantId: t.id, from: window.from, to: window.to, service });
+      const rows = await source.query({ tenantId: t.id, from: window.from, to: window.to, service });
       const errors = rows.filter((r) => r.level === "error" || r.level === "warn" || (r.status ?? 0) >= 400);
       const groups = new Map<string, { service: string; status?: number; errorCode?: string; count: number }>();
       for (const r of errors) {
@@ -192,9 +229,10 @@ export class LogService {
       .filter((g) => g.tenants.size > 1)
       .sort((a, b) => b.tenants.size - a.tenants.size || b.count - a.count)
       .map((g) => ({ service: g.service, ...(g.status ? { status: g.status } : {}), ...(g.errorCode ? { errorCode: g.errorCode } : {}), tenants: [...g.tenants].sort(), count: g.count }));
-    this.audit({ tool: "get_tenant_risk", filters: { service }, window, tenants: tenants.length }); // counts only, no log contents
+    this.audit({ tool: "get_tenant_risk", source: source.name, filters: { service }, window, tenants: tenants.length }); // counts only, no log contents
     const anyRows = tenants.some((t) => t.totalRecords > 0);
     return {
+      source: source.name,
       as_of: s.newest ?? null, // newest record in the log source: the figures are no fresher than this
       snapshot_at: new Date().toISOString(),
       window: { from: window.from.toISOString(), to: window.to.toISOString() },
@@ -205,14 +243,27 @@ export class LogService {
     };
   }
 
+  // Every configured source, default first. A source that cannot answer (Elasticsearch stopped) is listed
+  // with its error instead of failing the whole resource.
   async sources() {
-    const s = await this.source.stats();
+    const list = [];
+    for (const src of this.bySource.values()) {
+      const base = { name: src.name, default: src.name === this.defaultSource, description: src.description, ...(src.queryLanguage ? { queryLanguage: src.queryLanguage } : {}) };
+      try {
+        const st = await src.stats();
+        list.push({ ...base, available: true, records: st.records, oldest: st.oldest, newest: st.newest, tenantsWithLogs: st.tenants });
+      } catch (err) {
+        list.push({ ...base, available: false, error: (err as Error).message });
+      }
+    }
+    const def = list[0] as { tenantsWithLogs?: string[]; records?: number; oldest?: string; newest?: string };
     return {
-      sources: [{ name: this.source.name, description: this.source.description, active: true }],
-      tenants: this.tenants.map((t) => ({ ...t, hasLogs: s.tenants.includes(t.id) })),
-      records: s.records,
-      oldest: s.oldest,
-      newest: s.newest,
+      sources: list,
+      howToChoose: `Every log tool takes an optional "source". Without it, ${this.defaultSource} is used.`,
+      tenants: this.tenants.map((t) => ({ ...t, hasLogs: def.tenantsWithLogs?.includes(t.id) ?? false })),
+      records: def.records,
+      oldest: def.oldest,
+      newest: def.newest,
       masking: "Emails, IP addresses, bearer tokens/JWTs, API keys and card numbers are replaced with [EMAIL], [IP], [TOKEN], [API_KEY], [CARD] before any output.",
     };
   }

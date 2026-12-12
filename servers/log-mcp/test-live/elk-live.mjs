@@ -41,7 +41,7 @@ test("every tenant and filter returns the same records as the JSONL file", async
 test("error summaries match between the two sources", async () => {
   const tenants = loadTenants(cfg.tenantsFile);
   const w = resolveWindow({ sinceMinutes: 10_080 });
-  const strip = (s) => ({ ...s, groups: s.groups.map(({ lastSeenMinutesAgo, ...g }) => g) });
+  const strip = ({ source, nativeQuery, ...s }) => ({ ...s, groups: s.groups.map(({ lastSeenMinutesAgo, ...g }) => g) }); // source and nativeQuery differ by design
   for (const t of tenants) {
     assert.deepEqual(strip(await new LogService(elk, tenants).errorSummary(t.id, w)), strip(await new LogService(jsonl, tenants).errorSummary(t.id, w)), t.id);
   }

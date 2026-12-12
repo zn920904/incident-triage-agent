@@ -1,5 +1,5 @@
-// Log source abstraction. The JSONL and Elasticsearch adapters implement the same interface, so tools do not
-// change when the backend does.
+// Log source abstraction. The JSONL, Elasticsearch and OCI Logging (mock) adapters implement the same interface,
+// so tools do not change when the backend does.
 
 export const LEVELS = ["debug", "info", "warn", "error"] as const;
 export type Level = (typeof LEVELS)[number];
@@ -36,8 +36,10 @@ export interface LogQuery {
 }
 
 export interface LogSource {
-  readonly name: string; // e.g. "jsonl"
+  readonly name: string; // e.g. "jsonl", "elasticsearch", "oci-logging-mock"
   readonly description: string;
+  readonly queryLanguage?: string; // e.g. "Elasticsearch query DSL", "OCI Logging query language (LQL)"
+  explain?(q: LogQuery): string; // the backend's own query for q, as it would be sent (for the response and the audit)
   query(q: LogQuery): Promise<LogRecord[]>; // records of q.tenantId only, newest first
   stats(): Promise<{ records: number; tenants: string[]; oldest?: string; newest?: string }>;
 }

@@ -19,5 +19,5 @@ export const logger = createLogger({ server: SERVER, file: config.logFile, level
 export const runtime = createToolRuntime({
   logger,
   limitFor: (tool) => config.toolCallsPerMinute,
-  visibleArgs: ["service", "level", "minLevel", "errorCode"], // values that are identifiers or enums, never free text
+  visibleArgs: ["service", "level", "minLevel", "errorCode", "source"], // values that are identifiers or enums, never free text
 });

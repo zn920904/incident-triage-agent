@@ -7,10 +7,11 @@ const REPO = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 
 export type SourceConfig =
   | { kind: "jsonl" }
+  | { kind: "oci" }
   | { kind: "elk"; url: string; index: string; username: string; password: string };
 
 export interface Config {
-  source: SourceConfig; // LOG_SOURCE: jsonl (default) or elk
+  source: SourceConfig; // LOG_SOURCE: jsonl (default), elk or oci: the default source; the OCI mock is always added
   logFile: string; // JSONL log records (generated, git-ignored)
   deployFile: string; // JSONL deploy history (generated next to the log file, git-ignored)
   tenantsFile: string; // known tenants (committed)
@@ -34,8 +35,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
 // source description or a log line.
 function sourceConfig(env: NodeJS.ProcessEnv): SourceConfig {
   const kind = env.LOG_SOURCE?.trim() || "jsonl";
-  if (kind === "jsonl") return { kind };
-  if (kind !== "elk") throw new Error(`LOG_SOURCE must be jsonl or elk, not "${kind}"`);
+  if (kind === "jsonl" || kind === "oci") return { kind };
+  if (kind !== "elk") throw new Error(`LOG_SOURCE must be jsonl, elk or oci, not "${kind}"`);
   const raw = env.ES_URL?.trim() || "http://127.0.0.1:9200";
   let url: URL;
   try { url = new URL(raw); } catch { throw new Error(`ES_URL is not a URL: "${raw}"`); }

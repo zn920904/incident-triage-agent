@@ -56,14 +56,14 @@ Target: **23 tools, 7 resources** (21 tools built; the two marked "with ELK" com
 
 | Server | Tools | Resources |
 |---|---|---|
-| **Log-MCP** (JSONL or Elasticsearch ✅) | `search_logs`, `get_error_summary`, `get_tenant_risk`, `list_deploys` ✅; `correlate_request`, `classify_failure` (with ELK) | `logs://tenants/{tenantId}/recent-errors`, `logs://sources` |
+| **Log-MCP** (JSONL, Elasticsearch, OCI Logging mock ✅) | `search_logs`, `get_error_summary`, `get_tenant_risk`, `list_deploys` ✅; `correlate_request`, `classify_failure` (with ELK) | `logs://tenants/{tenantId}/recent-errors`, `logs://sources` |
 | **Jira-MCP** ✅ | `search_issues`, `get_issue`, `get_sla_targets`, `get_queue_health`, `create_bug`, `add_comment` | `jira://issues/{key}`, `jira://sla-policy` |
 | **Docs-MCP** ✅ | `search_docs`, `get_doc`, `list_docs`, `suggest_related_docs`, `read_learnings`, `write_learnings` | `docs://index`, `docs://{slug}` |
 | **Email-MCP** ✅ | `list_contacts`, `list_templates`, `draft_email`, `send_email`, `discard_draft` | `email://templates` |
 
 ### Key design points
 
-- **Dual-source log routing**: one query interface with two adapters (Elasticsearch and OCI Logging LQL). The source is chosen per query or by `LOG_SOURCE`.
+- **Dual-source log routing**: one query interface with two backends, Elasticsearch and OCI Logging (a mock that runs LQL-style queries), plus the JSONL file for local work. `LOG_SOURCE` sets the default; any call can name another with `source`. Each answer says which source answered and shows the query in that backend's own language (`nativeQuery`: LQL or Elasticsearch query DSL).
 - **Tenant isolation**: every log query must include a `tenant_id`, and adapters enforce the filter, so one tenant's logs never leak into another's results.
 - **PII masking**: emails, IPs, bearer tokens and API keys are scrubbed from log lines before they reach the model.
 - **SLA-based triage**: bug priority comes from tenant tier × impact (see `jira://sla-policy`).
@@ -81,7 +81,7 @@ Target: **23 tools, 7 resources** (21 tools built; the two marked "with ELK" com
 |---|---|---|
 | Application logs | **Synthetic JSONL** (`data/generated/`, `npm run generate`) | ~7,000 records over 7 days for 4 tenants, mirroring INC-4..9, with fake PII to exercise masking |
 | Elasticsearch | **Real** (local Docker, `docker-compose.yml`) | The same synthetic logs, loaded by `npm run seed-elk`; `LOG_SOURCE=elk` switches Log-MCP to it behind the same `LogSource` interface |
-| OCI Logging | **Mock adapter** | Implements the same interface; parses LQL-style queries over local data |
+| OCI Logging | **Mock adapter** | Same interface. Each query is written as an LQL-style search string, then parsed and run over the generated logs; the string is returned as `nativeQuery` |
 | Jira | **Real** (Jira Cloud free plan) | Bugs are created through the REST API |
 | Runbooks, postmortems, FAQs | Written for this project (`docs/kb/`) | 15 docs: 502, 503/504, TLS handshake, cert expiry, webhook signature and delays, payments 500, search reindex, login, CSV export, rate limiting, SLA |
 | Customer contacts | Synthetic (`data/contacts.json`) | Allowed email recipients per tenant |
@@ -114,7 +114,7 @@ incident-triage-agent/
 │   │       ├── index.ts
 │   │       ├── tools/
 │   │       ├── resources/
-│   │       ├── sources/         # jsonl.ts, elk.ts; planned: oci-lql-mock.ts
+│   │       ├── sources/         # jsonl.ts, elk.ts, oci-lql-mock.ts
 │   │       └── pii.ts           # masking rules
 │   ├── jira-mcp/
 │   ├── docs-mcp/
@@ -158,7 +158,8 @@ TypeScript · Node.js · `@modelcontextprotocol/sdk` · Zod · Express · Elasti
 | Docs-MCP: BM25F runbook search | ✅ |
 | Log-MCP: PII masking, tenant isolation | ✅ |
 | Log-MCP: Elasticsearch source (read-only user, strict mapping) | ✅ |
-| Log-MCP: OCI mock routing, correlation | ⬜ |
+| Log-MCP: OCI Logging mock, source chosen per call | ✅ |
+| Log-MCP: request correlation, failure classification | ⬜ |
 | Email-MCP: typed templates, human approval, send limits | ✅ |
 | Triage workflow across all servers | ✅ |
 | Streamable HTTP + API-key auth | ✅ |

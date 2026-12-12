@@ -8,6 +8,20 @@ import { logger } from "../runtime.js";
 
 const warn = (msg: string) => logger.warn("log_source_warning", { detail: msg });
 
+// Every valid record in a JSONL file; malformed lines are skipped and counted in one warning
+export function readLogFile(path: string): LogRecord[] {
+  const out: LogRecord[] = [];
+  let skipped = 0;
+  for (const line of readFileSync(path, "utf8").split("\n")) {
+    if (!line.trim()) continue;
+    let rec: unknown;
+    try { rec = JSON.parse(line); } catch { skipped++; continue; }
+    if (isLogRecord(rec)) out.push(rec); else skipped++;
+  }
+  if (skipped) warn(`skipped ${skipped} malformed log lines in ${basename(path)}`);
+  return out;
+}
+
 export class JsonlLogSource implements LogSource {
   readonly name = "jsonl";
   readonly description: string;
@@ -15,19 +29,12 @@ export class JsonlLogSource implements LogSource {
 
   constructor(path: string) {
     this.description = `Local JSONL file (${basename(path)})`; // file name only: the absolute path would expose the local user name
-    let skipped = 0;
-    const lines = readFileSync(path, "utf8").split("\n");
-    for (const line of lines) {
-      if (!line.trim()) continue;
-      let rec: unknown;
-      try { rec = JSON.parse(line); } catch { skipped++; continue; }
-      if (!isLogRecord(rec)) { skipped++; continue; }
+    for (const rec of readLogFile(path)) {
       const list = this.byTenant.get(rec.tenant_id) ?? [];
       list.push(rec);
       this.byTenant.set(rec.tenant_id, list);
     }
     for (const list of this.byTenant.values()) list.sort((a, b) => b.timestamp.localeCompare(a.timestamp));
-    if (skipped) warn(`skipped ${skipped} malformed log lines`);
   }
 
   async query(q: LogQuery): Promise<LogRecord[]> {

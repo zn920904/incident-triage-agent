@@ -4,7 +4,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { logger, runtime as defaultRuntime } from "./runtime.js";
 import type { ToolRuntime } from "./shared/observability.js";
-import { LogService, UnknownTenantError, resolveWindow } from "./logs.js";
+import { LogService, UnknownSourceError, UnknownTenantError, resolveWindow } from "./logs.js";
 import { LEVELS, LogSourceUnavailableError, TENANT_ID, TenantRequiredError } from "./sources/types.js";
 import { DeployHistory } from "./deploys.js";
 
@@ -15,7 +15,7 @@ async function guarded<T>(fn: () => Promise<T>) {
   try {
     return ok(await fn());
   } catch (err) {
-    if (err instanceof UnknownTenantError || err instanceof TenantRequiredError || err instanceof LogSourceUnavailableError) return fail(err.message);
+    if (err instanceof UnknownTenantError || err instanceof TenantRequiredError || err instanceof LogSourceUnavailableError || err instanceof UnknownSourceError) return fail(err.message);
     logger.error("unexpected_error", { error: (err as Error).message, stack: (err as Error).stack });
     return fail("Unexpected error while reading logs. See the server log for details.");
   }
@@ -29,6 +29,10 @@ const MASKING = "PII (emails, IPs, tokens, API keys, card numbers) is replaced w
 export function registerTools(server: McpServer, logs: LogService, runtime: ToolRuntime = defaultRuntime, deploys = new DeployHistory([])): void {
   const { logged } = runtime;
   const tenantId = z.string().trim().toLowerCase().regex(TENANT_ID, "Tenant IDs look like tenant-a").describe("Tenant to query, e.g. tenant-a. Every query covers exactly one tenant.");
+  // The configured sources become an enum, so a call can only name one that exists
+  const names = logs.sourceNames();
+  const source = z.enum(names as [string, ...string[]]).optional()
+    .describe(`Log backend to read: ${names.join(", ")}. Default ${logs.defaultSource}; leave it out unless the engineer names a backend. The response says which source answered.`);
   const window = {
     sinceMinutes: z.number().int().min(1).max(10_080).default(1440).describe("Look back this many minutes from now (max 7 days). Ignored when from is set."),
     from: z.iso.datetime({ offset: true }).optional().describe("Window start, ISO 8601"),
@@ -39,7 +43,7 @@ export function registerTools(server: McpServer, logs: LogService, runtime: Tool
   server.registerTool(
     "search_logs",
     {
-      description: `Search one tenant's application logs, newest first. Filter by service, level, HTTP status, error code and free text (matched against masked text). Use get_error_summary first for an overview, then search_logs for examples. ${MASKING}`,
+      description: `Search one tenant's application logs, newest first. Filter by service, level, HTTP status, error code and free text (matched against masked text). Use get_error_summary first for an overview, then search_logs for examples. The response names the source that answered and its nativeQuery (the query in that backend's own language, e.g. LQL for OCI Logging). ${MASKING}`,
       annotations: READ_ONLY,
       inputSchema: {
         tenantId,
@@ -51,6 +55,7 @@ export function registerTools(server: McpServer, logs: LogService, runtime: Tool
         errorCode: z.string().trim().max(40).optional().describe('Exact error code, e.g. "502" or "ERR-429"'),
         ...window,
         limit: z.number().int().min(1).max(100).default(20).describe("Maximum records to return (1-100)"),
+        source,
       },
     },
     logged("search_logs", async ({ sinceMinutes, from, to, ...p }) =>
@@ -67,10 +72,11 @@ export function registerTools(server: McpServer, logs: LogService, runtime: Tool
         tenantId,
         service: z.string().trim().toLowerCase().max(50).optional().describe("Only this service"),
         ...window,
+        source,
       },
     },
-    logged("get_error_summary", async ({ tenantId, service, sinceMinutes, from, to }) =>
-      guarded(() => logs.errorSummary(tenantId, resolveWindow({ sinceMinutes, from, to }), service)))
+    logged("get_error_summary", async ({ tenantId, service, sinceMinutes, from, to, source }) =>
+      guarded(() => logs.errorSummary(tenantId, resolveWindow({ sinceMinutes, from, to }), service, "get_error_summary", source)))
   );
 
   // ── get_tenant_risk ───────────────────────────────────────────
@@ -82,10 +88,11 @@ export function registerTools(server: McpServer, logs: LogService, runtime: Tool
       inputSchema: {
         service: z.string().trim().toLowerCase().max(50).optional().describe("Only this service, e.g. webhooks"),
         ...window,
+        source,
       },
     },
-    logged("get_tenant_risk", async ({ service, sinceMinutes, from, to }) =>
-      guarded(() => logs.tenantRisk(resolveWindow({ sinceMinutes, from, to }), service)))
+    logged("get_tenant_risk", async ({ service, sinceMinutes, from, to, source }) =>
+      guarded(() => logs.tenantRisk(resolveWindow({ sinceMinutes, from, to }), service, source)))
   );
 
   // ── list_deploys ──────────────────────────────────────────────

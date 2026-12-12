@@ -158,6 +158,24 @@ Found while writing the live test: `index: false` alone does not stop a search o
 
 Not covered: HTTP without TLS (acceptable only because the port is bound to `127.0.0.1`), and the stand-in used by `npm test` is not Elasticsearch. `npm run test:live` checks the real cluster: the same records and summaries as the file for every tenant, the reader's limits, and the PII search.
 
+## OCI Logging mock: a query language means quoting
+
+The OCI Logging mock turns each query into an LQL-style string and runs that string, so the string is a new place where a value could change the query. `errorCode` and `service` are free text from the model.
+
+| Rule | Where |
+|---|---|
+| Every value is single-quoted with `'` doubled; numbers are written with `Number()` | `toLql`, `quote` in `servers/log-mcp/src/sources/oci-lql-mock.ts` |
+| The parser accepts only `and` of comparisons, `or` only inside parentheses, five filter fields (no PII field), one scope, `sort by datetime desc` | `parseLql` |
+| A query must name exactly one tenant with a plain top-level comparison; anything else is refused like a missing tenant | `OciLqlMockSource.run` |
+| `nativeQuery` in a response is masked like any other output | `servers/log-mcp/src/logs.ts` |
+| `source` is an enum of the configured sources; every audit line names the source | `tools.ts`, `logs.ts` |
+
+| Rule removed | Result |
+|---|---|
+| Doubling `'` inside values | 2 tests fail, including "a value cannot break out of its quotes …". The hostile value becomes `… = 'x' or data.tenant_id = 'tenant-b'`; the parser refuses it because `or` is not allowed outside parentheses, so the query fails instead of returning tenant-b's logs. The grammar is the second layer |
+| The one-tenant check in `run` | "the mock refuses queries without exactly one plain tenant filter …" fails |
+| Masking `nativeQuery` | "one LogService, several sources …" fails: an email typed as an error code would come back unmasked |
+
 ## Bounded reads
 
 Every read has a size limit set in the schema, so one call cannot return an unbounded amount of text:
@@ -170,4 +188,4 @@ Every read has a size limit set in the schema, so one call cannot return an unbo
 
 ## Test counts after this review
 
-Log-MCP 44, Docs-MCP 34, Jira-MCP 38, Email-MCP 27, orchestrator 6, repo scripts 15 (installer 10, seed 5): 164 in total. `npm run test:live` in Log-MCP adds 5 checks against a running Elasticsearch.
+Log-MCP 51, Docs-MCP 34, Jira-MCP 38, Email-MCP 27, orchestrator 6, repo scripts 15 (installer 10, seed 5): 171 in total. `npm run test:live` in Log-MCP adds 5 checks against a running Elasticsearch.
