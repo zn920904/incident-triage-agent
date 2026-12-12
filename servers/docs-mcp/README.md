@@ -42,7 +42,8 @@ The slug is the file name (`webhook-502-bad-gateway.md` → `webhook-502-bad-gat
 - **Error codes are first-class.** The tokenizer keeps `ERR-429` and `5xx` whole and also emits their parts, so "429" finds a doc that lists `ERR-429`. An exact error-code match in the query adds a bonus, and `errorCode` filters on it.
 - **Deterministic results.** The small freshness bonus is measured from the newest document, not from today, so the same query gives the same ranking tomorrow.
 - **Related docs that mean something.** Padding beyond the author's links only counts tags or services shared with the source doc, and ignores tags found in more than half of all docs. A runbook with no real neighbours returns fewer suggestions instead of noise.
-- **Safe file access.** Only `.md` files under `DOCS_DIR` are read; symlinks that resolve outside it, hidden files, invalid slugs, duplicates, files over 200 KB and files without valid frontmatter are skipped with a warning on stderr. Slugs in tool inputs must match `^[a-z0-9]+(-[a-z0-9]+)*$`, so paths like `../../etc/passwd` are rejected before any lookup.
+- **Safe file access.** Only `.md` files under `DOCS_DIR` are read. Every check runs on the resolved path, not the listed name: a symlink that leads outside `DOCS_DIR`, to a hidden file or folder inside it (`faq/notes.md -> ../.private/notes.md`), or to a non-Markdown file is skipped. Invalid slugs, duplicates, files over 200 KB and files without valid frontmatter are skipped too, each with a warning on stderr. Only the part of the path below `DOCS_DIR` is checked for dot-names, so a checkout under `~/.cache` still works.
+- **Secret redaction as a last line.** Document bodies are scanned for credential shapes (connection strings, PEM private keys, payment, AWS, GitHub, Slack and Atlassian tokens, JWTs); matches become `<secret>` and the loader logs a warning naming the file. It only knows these shapes, so it backs up the file rules rather than replacing them. Slugs in tool inputs must match `^[a-z0-9]+(-[a-z0-9]+)*$`, so paths like `../../etc/passwd` are rejected before any lookup.
 - **Document text is data.** Tool descriptions tell the model to quote or summarize runbook steps, never to execute commands from them without the user's approval.
 - **Resources and tools.** Resources are for the user to attach; the model reaches the same content through tools (see the Jira-MCP notes on application-controlled resources).
 
@@ -51,7 +52,7 @@ The slug is the file name (`webhook-502-bad-gateway.md` → `webhook-502-bad-gat
 ```bash
 npm install
 npm run build
-npm test          # 10 tests: search quality, BM25F vs TF regression, loader safety, stdio end-to-end
+npm test          # 26 tests: search quality, BM25F vs TF regression, loader safety (resolved-path checks, symlinks to hidden files), secret redaction, HTTP transport, stdout protocol check, stdio end-to-end
 npm run inspect   # MCP Inspector
 ```
 

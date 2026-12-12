@@ -35,7 +35,7 @@ All three tools are marked `readOnlyHint`.
 npm install
 npm run build
 npm run generate  # sample logs in ../../data/generated/
-npm test          # 11 tests: masking, leak scan, tenant isolation, search, summary, audit, stdio end-to-end
+npm test          # 33 tests: masking, leak scan, tenant isolation, literal text search, summary, tenant risk, audit, HTTP transport, stdout protocol check, stdio end-to-end
 npm run inspect   # MCP Inspector
 ```
 

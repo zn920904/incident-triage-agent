@@ -45,7 +45,7 @@ Every template also gets `contactName`, the recipient's first name from the cont
 ```bash
 npm install
 npm run build
-npm test          # 11 tests: derived SLA text and contact name, typed variables, PII guard, recipient allowlist and lookup, single use and expiry, duplicates, rate limits, audit, stdio end-to-end
+npm test          # 27 tests: derived SLA text and contact name, typed variables, PII guard, recipient allowlist and lookup, single use and expiry, duplicates, rate limits, audit, HTTP transport, stdout protocol check, stdio end-to-end
 npm run inspect   # MCP Inspector
 ```
 

@@ -9,6 +9,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { loadConfig } from "../dist/config.js";
 import { loadDocs } from "../dist/docs/loader.js";
 import { DocStore } from "../dist/docs/store.js";
+import { redactSecrets } from "../dist/docs/redact.js";
 import { tokenize } from "../dist/docs/tokenize.js";
 
 const KB = resolve(import.meta.dirname, "..", "..", "..", "docs", "kb");
@@ -111,6 +112,72 @@ test("loader skips unsafe or invalid files", () => {
   } finally {
     rmSync(root, { recursive: true, force: true });
     rmSync(outside, { recursive: true, force: true });
+  }
+});
+
+test("loader checks the resolved path: links to hidden or non-Markdown files are skipped", () => {
+  // The listed name is ordinary; only the target is hidden or the wrong type
+  const root = mkdtempSync(join(tmpdir(), "docs-mcp-"));
+  const fm = (title) => `---\ntitle: ${title}\ntype: faq\n---\nDATABASE_URL=postgres://admin:hunter2@db:5432/prod\n`;
+  try {
+    mkdirSync(join(root, "faq"));
+    mkdirSync(join(root, ".private"));
+    mkdirSync(join(root, "faq", ".drafts"));
+    writeFileSync(join(root, "faq", "good-doc.md"), "---\ntitle: Good\n---\nBody text.\n");
+    writeFileSync(join(root, ".private", "secrets.md"), fm("Secrets"));
+    writeFileSync(join(root, "faq", ".drafts", "draft.md"), fm("Draft"));
+    writeFileSync(join(root, ".env.md"), fm("Env"));
+    writeFileSync(join(root, "faq", "config.txt"), fm("Config"));
+    symlinkSync(join("..", ".private", "secrets.md"), join(root, "faq", "public-note.md"));
+    symlinkSync(join(".drafts", "draft.md"), join(root, "faq", "release-notes.md"));
+    symlinkSync(join("..", ".env.md"), join(root, "faq", "settings.md"));
+    symlinkSync(join(root, ".private"), join(root, "faq", "shared"));
+    symlinkSync("config.txt", join(root, "faq", "config-doc.md"));
+
+    const loaded = loadDocs(root);
+    assert.deepEqual(loaded.map((d) => d.slug), ["good-doc"]);
+    assert.ok(!JSON.stringify(loaded).includes("hunter2"));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("loader still works when the docs root itself sits under a dot-folder", () => {
+  const parent = mkdtempSync(join(tmpdir(), "docs-mcp-"));
+  const root = join(parent, ".checkout", "kb");
+  try {
+    mkdirSync(join(root, "faq"), { recursive: true });
+    mkdirSync(join(root, "faq", ".cache"));
+    writeFileSync(join(root, "faq", "good-doc.md"), "---\ntitle: Good\n---\nBody text.\n");
+    writeFileSync(join(root, "faq", ".cache", "cached.md"), "---\ntitle: Cached\n---\nBody text.\n");
+    assert.deepEqual(loadDocs(root).map((d) => d.slug), ["good-doc"]); // a dot-folder inside the root is still refused
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
+  }
+});
+
+test("credentials in a document body are redacted", () => {
+  const cases = {
+    "DATABASE_URL=postgres://u:p@db:5432/x": "DATABASE_URL=<secret>",
+    "url: mongodb+srv://u:p@cluster0.example.net/app": "url: <secret>",
+    'key = "sk_live_0000000000000000"': 'key = "<secret>"',
+    "AWS_ACCESS_KEY_ID=AKIAABCDEFGHIJKLMNOP": "AWS_ACCESS_KEY_ID=<secret>",
+    "token ghp_0123456789abcdefghijklmnopqrstuvwxyz": "token <secret>",
+    "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTYifQ.c2lnbmF0dXJlLXZhbHVl": "Authorization: Bearer <secret>",
+    "-----BEGIN RSA PRIVATE KEY-----\nMIIB\n-----END RSA PRIVATE KEY-----": "<secret>",
+  };
+  for (const [input, expected] of Object.entries(cases)) assert.equal(redactSecrets(input).text, expected, input);
+  // ordinary runbook text is left alone
+  const plain = "Check the X-Webhook-Signature header, then retry with POST /v1/webhooks/replay. ERR-429 means 600 req/min.";
+  assert.deepEqual(redactSecrets(plain), { text: plain, count: 0 });
+
+  const root = mkdtempSync(join(tmpdir(), "docs-mcp-"));
+  try {
+    mkdirSync(join(root, "runbooks"));
+    writeFileSync(join(root, "runbooks", "db-failover.md"), "---\ntitle: DB failover\n---\nConnect with postgres://admin:hunter2@db:5432/prod and run the check.\n");
+    assert.equal(loadDocs(root)[0].content, "Connect with <secret> and run the check.");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });
 

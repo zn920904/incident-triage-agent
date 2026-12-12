@@ -83,6 +83,22 @@ test("text search runs on masked text, so it cannot probe for an email", async (
   assert.equal((await logs.search({ tenantId: "tenant-a", text: "upstream connect error", window: last(1440), limit: 5 })).total, 60);
 });
 
+test("search text is literal: wildcard, regex and quote characters match only themselves", async () => {
+  const count = async (text) => (await logs.search({ tenantId: "tenant-a", text, window: last(1440), limit: 5 })).total;
+  assert.equal(await count("upstream connect error"), 60);
+  for (const text of ["upstream%error", "upstream_connect", "upstream.*error", "upstream connect error' or tenantId <> '", "%"]) {
+    assert.equal(await count(text), 0, text);
+  }
+  // request ids look like req_hcb8uj8v: as LIKE patterns "re_" and "req%" would match every one of them
+  assert.ok((await count("req_")) > 0);
+  assert.equal(await count("re_"), 0);
+  assert.equal(await count("req%"), 0);
+  // the filter never widens to another tenant: tenant-a sees only its own records
+  const all = await logs.search({ tenantId: "tenant-a", text: "error", window: last(10_080), limit: 200 });
+  assert.ok(all.records.length > 0);
+  assert.ok(all.records.every((r) => r.tenant_id === "tenant-a"), "a record from another tenant was returned");
+});
+
 test("error summary groups by service + status + code and suggests a docs query", async () => {
   const s = await logs.errorSummary("tenant-a", last(1440));
   assert.deepEqual([s.groups[0].service, s.groups[0].status, s.groups[0].errorCode, s.groups[0].count], ["webhooks", 502, "502", 60]);

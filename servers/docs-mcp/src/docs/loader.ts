@@ -1,11 +1,14 @@
 // Loads Markdown documents with YAML frontmatter from the docs directory.
 // Reads only .md files inside the configured root; invalid files are skipped with a warning on stderr.
+// Every check runs on the resolved path, so a link with an ordinary name cannot lead to a
+// hidden file, a hidden folder or a non-Markdown file. Secrets in a body are redacted as a last line.
 import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, join, relative, sep } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 import { DOC_TYPES, SLUG, type Doc, type DocType } from "./types.js";
 import { logger } from "../runtime.js";
+import { redactSecrets } from "./redact.js";
 
 const MAX_FILES = 500; // guard against pointing DOCS_DIR at a huge tree
 const MAX_BYTES = 200 * 1024; // skip unusually large files
@@ -54,9 +57,15 @@ function* walk(dir: string, root: string, depth = 0): Generator<string> {
       warn(`skipped ${full}: resolves outside DOCS_DIR`);
       continue;
     }
+    // The listed name was checked above; the target can still be hidden (.private/notes.md).
+    // Only the part below the root counts, so a root that itself sits under a dot-folder still works.
+    if (relative(root, real).split(sep).some((part) => part.startsWith("."))) {
+      warn(`skipped ${full}: resolves to a hidden file or folder`);
+      continue;
+    }
     const st = statSync(real);
     if (st.isDirectory()) yield* walk(real, root, depth + 1);
-    else if (st.isFile() && entry.name.endsWith(".md")) yield real;
+    else if (st.isFile() && entry.name.endsWith(".md") && real.endsWith(".md")) yield real;
   }
 }
 
@@ -89,6 +98,9 @@ export function loadDocs(dir: string): Doc[] {
     const type = fm.type ?? FOLDER_TYPE[rel.split("/")[0]];
     if (!type) { warn(`skipped ${rel}: no type in frontmatter and folder does not imply one`); continue; }
 
+    const { text: body, count: redacted } = redactSecrets(parts.body.trim());
+    if (redacted > 0) logger.warn("doc_secret_redacted", { detail: `${rel}: ${redacted} value(s) that look like credentials were replaced; remove them from the source file` });
+
     const lower = (xs: string[]) => xs.map((x) => x.trim().toLowerCase()).filter(Boolean);
     docs.push({
       slug,
@@ -102,7 +114,7 @@ export function loadDocs(dir: string): Doc[] {
       ...(fm.owner ? { owner: fm.owner } : {}),
       ...(fm.updated ? { updated: fm.updated } : {}),
       path: rel,
-      content: parts.body.trim(),
+      content: body,
     });
     seen.add(slug);
   }

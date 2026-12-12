@@ -124,7 +124,8 @@ incident-triage-agent/
 │   ├── TRIAGE_PROMPT.md         # five Claude Desktop scenarios
 │   └── DESKTOP_RESULTS.md       # results of those scenarios
 ├── docs/
-│   └── kb/                      # runbooks/, postmortems/, faq/ (Markdown + YAML frontmatter)
+│   ├── kb/                      # runbooks/, postmortems/, faq/ (Markdown + YAML frontmatter)
+│   └── SECURITY_REVIEW.md       # untrusted-input checks, one finding fixed
 ├── data/
 │   ├── tenants.json
 │   ├── contacts.json            # allowed email recipients per tenant (synthetic)
@@ -185,7 +186,7 @@ The transport lives in [`shared/http-transport.ts`](shared/http-transport.ts) an
 
 The production plumbing lives in [`shared/observability.ts`](shared/observability.ts), synced into every server like the transport.
 
-**Structured logs.** Every server writes one JSON object per line to stderr and to `data/generated/logs/<server>.log` (git-ignored; `MCP_LOG_FILE` changes the path, `off` disables the file, `LOG_LEVEL` sets the level). Each tool call logs a start line and a success, failure or error line with the duration and the caller. Arguments are logged by name, but only identifiers keep their value (`tenant-a`, `INC-7`, `DFT-1A2B3C4D`, numbers, enum filters); free text such as search queries, email addresses, comment and email bodies is logged as `(hidden)`. Tool results are never logged. Over stdio, stdout carries nothing but MCP messages.
+**Structured logs.** Every server writes one JSON object per line to stderr and to `data/generated/logs/<server>.log` (git-ignored; `MCP_LOG_FILE` changes the path, `off` disables the file, `LOG_LEVEL` sets the level). Each tool call logs a start line and a success, failure or error line with the duration and the caller. Arguments are logged by name, but only identifiers keep their value (`tenant-a`, `INC-7`, `DFT-1A2B3C4D`, numbers, enum filters); free text such as search queries, email addresses, comment and email bodies is logged as `(hidden)`. Tool results are never logged. Over stdio, stdout carries nothing but MCP messages: each server has a test that starts it the way a client does, with a minimal environment, and fails on any stdout line that is not JSON-RPC.
 
 **Caller identity.** Over HTTP, give each agent or person its own key with `MCP_API_KEYS="triage-bot=…,alice=…"` (or a single `MCP_API_KEY`, logged as `default`). The key's name becomes the caller in the server log and in the Log-MCP and Email-MCP audit files. Over stdio the caller is `stdio`. The caller is never taken from a tool argument, because a client can put any value there.
 
@@ -203,5 +204,7 @@ The production plumbing lives in [`shared/observability.ts`](shared/observabilit
 **Health.** `GET /health` (no key needed) runs each server's dependency checks and answers 503 with `"status":"degraded"` when one fails: Log-MCP reads its log source, Docs-MCP counts indexed documents, Jira-MCP pings Jira (`GET /myself` in live mode, at most every 30 s), Email-MCP reads the contact directory and the outbox. Responses hold counts only, never customer data, key names or keys.
 
 **Failures.** Every setting is validated at start-up; a bad value prints one line and exits with code 1. An unexpected exception inside a tool returns `{"error":"internal_error"}` to the model while the original message goes to the log. Exceptions outside a tool (start-up, timers, unhandled promise rejections) are logged before the process exits.
+
+**Untrusted input.** Tool arguments come from a model that may have read hostile text, so each server treats them as values, never as code or paths. Jira filters are quoted into JQL and pinned to one project; log text search is a literal substring match on masked text (`%`, `_` and quotes match only themselves); Docs-MCP takes slugs, not paths, and checks the resolved path of every file it loads. Each rule has a test that fails when the rule is removed; see [docs/SECURITY_REVIEW.md](docs/SECURITY_REVIEW.md).
 
 **Coverage.** `npm run coverage` in any server uses Node's built-in coverage, which also measures the stdio server processes the tests start. `tools.js`: Log-MCP 100%, Email-MCP 100%, Jira-MCP 98.5%, Docs-MCP 93.9% (lines).

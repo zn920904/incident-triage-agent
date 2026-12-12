@@ -17,7 +17,7 @@ MCP server that lets Claude search, read, create and comment on Jira Cloud issue
 
 ## Design choices
 
-- **No raw JQL from the model.** Tools take typed filters; values are escaped and every query is pinned to `JIRA_PROJECT_KEY`, so the model cannot read other projects.
+- **No raw JQL from the model.** Tools take typed filters; values are escaped and every query is pinned to `JIRA_PROJECT_KEY`, so the model cannot read other projects. The tests pass values such as `Open" OR project != "INC` through every filter and check that the query's structure does not change.
 - **Mock mode.** With no credentials, an in-memory client with the same interface serves seed data, so the server can be demoed and tested offline.
 - **Safe errors.** HTTP 400/401/403/404/429/5xx and timeouts become short, actionable messages; details go to stderr. The API token is never logged or returned.
 - **Idempotent bug creation.** `create_bug` checks for an unresolved bug with the same summary first; `allowDuplicate` overrides.
@@ -30,7 +30,7 @@ MCP server that lets Claude search, read, create and comment on Jira Cloud issue
 ```bash
 npm install
 npm run build
-npm test                # ADF converter tests
+npm test                # 30 tests: ADF converter, JQL escaping, queue health, HTTP transport, stdout protocol check (mock mode, never Jira Cloud)
 cp .env.example .env    # then fill in values; leave blank for mock mode
 npm run inspect         # MCP Inspector
 ```
