@@ -60,9 +60,10 @@ Any tenant and service can be triaged: `node triage.mjs --tenant tenant-c --serv
 | Rule | Value |
 |---|---|
 | Signature | service + HTTP status + error code of the largest error group (errors before warnings) |
-| Platform | the same signature appears for two or more tenants in the same window |
-| Single tenant | only the reporting tenant shows it: likely client-side; the runbook decides |
-| Impact | share of the service's records that fail: ≥ 50 % outage, ≥ 1 % degraded, otherwise minor |
+| Platform | the same signature in two or more tenants in the same window, each with at least 3 errors and a tenth of the reporting tenant's count, and not each against its own outside host |
+| Single tenant | otherwise: likely client-side; the runbook decides. A few matching errors elsewhere are listed as `strayTenants`; tenants each failing against their own outside host as `separateCustomerEndpoints` |
+| Impact | share of the service's records that fail: ≥ 50 % outage, ≥ 1 % degraded, otherwise minor; warnings with no failed request are at most degraded |
+| Runbook | the best runbook or FAQ in the search results (`pickRunbook`); a postmortem only when nothing else matched |
 | Priority | not decided here: `create_bug` derives it from tenant tier × impact (SLA policy) |
 
 Claude makes these decisions itself in Claude Desktop. The script makes the expected outcome explicit, so a Desktop run can be compared against it. See [TRIAGE_PROMPT.md](TRIAGE_PROMPT.md) for the Desktop scenarios.

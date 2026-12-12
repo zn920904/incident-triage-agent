@@ -78,10 +78,10 @@ flowchart TB
 ### Triage workflow
 
 1. **Scope**: identify the tenant, the service and the symptom.
-2. **Compare tenants**: `get_tenant_risk` ranks every tenant and lists failures seen in two or more of them (Log-MCP).
+2. **Compare tenants**: `get_tenant_risk` ranks every tenant and lists failures shared by two or more of them, ignoring a few stray errors and tenants that each fail against their own endpoint (Log-MCP).
 3. **Read the errors**: `get_error_summary` groups the tenant's errors; `correlate_request` follows one request across services to its first failing hop.
 4. **Classify**: `classify_failure` gives each failure a category, the rule that matched, the more likely side (customer, or platform with a deploy lead) and when it really began. A failure shared by other tenants points to the platform.
-5. **Runbook**: search the runbooks with the error signature and read the best match (Docs-MCP).
+5. **Runbook**: search the runbooks with the error signature and read the best runbook or FAQ; a postmortem is background only (Docs-MCP).
 6. **Jira**: comment on an open issue that covers the failure, or file a bug whose priority comes from the SLA policy; each write is previewed first and made only after approval (Jira-MCP).
 7. **Reply**: draft the customer email from a template; it is sent only after a person approves it (Email-MCP).
 
@@ -104,7 +104,7 @@ The [triage orchestrator](orchestrator/README.md) is a scripted host that runs t
 
 - **Dual-source log routing**: one query interface with two backends, Elasticsearch and OCI Logging (a mock that runs LQL-style queries), plus the JSONL file for local work. `LOG_SOURCE` sets the default; any call can name another with `source`. Each answer says which source answered and shows the query in that backend's own language (`nativeQuery`: LQL or Elasticsearch query DSL).
 - **Tenant isolation**: every log query must include a `tenant_id`, and adapters enforce the filter, so one tenant's logs never leak into another's results.
-- **PII masking**: emails, IPs, bearer tokens and API keys are scrubbed from log lines before they reach the model.
+- **PII masking**: emails, IPv4/IPv6 addresses, phone numbers, bearer and Basic credentials, API keys and card numbers are replaced with placeholders before log text reaches the model. Email-MCP uses the same rules (one source, `shared/pii.ts`) to block them from customer emails.
 - **Explainable classification**: `classify_failure` names a failure category and the rule that matched, reading HTTP status, error code, upstream host and latency before any message words, and says `unknown` rather than guess. When a failure began is looked up over the full 7 days, so a short window cannot hide a deploy made before it; a deploy shortly before the first error is reported as a lead, not proof.
 - **SLA-based triage**: bug priority comes from tenant tier × impact (see `jira://sla-policy`).
 - **Reviewed learnings**: an assistant can leave a short note per service for the next triage, but notes are cleaned (no links, mentions, secrets or personal data), stored unreviewed, and shown to a model only after a named person reviews them with a CLI. A note can carry text an attacker put in a log line, so the model cannot approve its own notes.
@@ -143,7 +143,7 @@ All logs and tenants are synthetic. No real customer data is used. The simulated
 
 ### Benchmark
 
-`npm run eval` runs 20 synthetic incidents ([eval/incidents/](eval/incidents/)) plus 5 holdout incidents, each with its own generated logs and deploy history, through the deterministic pipeline: the orchestrator's scope and impact rules, `classify_failure`, the runbook search, the SLA table and masking. The expected answers were written before the first run; 12 of the 20 incidents are traps aimed at the rules' weak spots (deploy timing, noise from other tenants, messages no rule knows, unusual personal data). About 6 s, no Docker or Jira account.
+`npm run eval` runs 20 synthetic incidents ([eval/incidents/](eval/incidents/)) plus 5 holdout incidents, each with its own generated logs and deploy history, through the deterministic pipeline: the orchestrator's scope and impact rules, `classify_failure`, the runbook search, the SLA table and masking. The expected answers were written before the first run; 12 of the 20 incidents are traps aimed at the rules' weak spots (deploy timing, noise from other tenants, messages no rule knows, unusual personal data). About 10 s, no Docker or Jira account.
 
 The first run's misses led to five rule changes (noise thresholds and separate customer endpoints for scope, TLS and certificate failures, warnings capped at degraded impact, postmortems skipped as runbooks, three more PII formats). Before any change, 5 **holdout** incidents ([eval/holdout/](eval/holdout/)) were written and committed; they were never used to choose a change, so they show whether the fixes hold beyond the incidents that prompted them.
 
