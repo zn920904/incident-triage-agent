@@ -42,8 +42,16 @@ test("issues older than their target are listed, most overdue first", async () =
   assert.equal(r.oldest_open.key, "INC-4"); // seeded first
 });
 
+// Writes take two calls: a preview that returns a confirm token, then the same arguments with that token
+const previewThenWrite = async (call, name, args) => {
+  const preview = await call(name, args);
+  const token = preview.content[0].text.match(/confirm: "([^"]+)"/)?.[1];
+  if (!token) return preview; // refused before a token was issued
+  return call(name, { ...args, confirm: token });
+};
+
 test("a new bug is counted at once and is not overdue", async () => {
-  const created = json(await call("create_bug", { summary: "Queue health test bug", description: "Created by the queue health test", priority: "Low", labels: ["tenant-q"] })).created;
+  const created = json(await previewThenWrite(call, "create_bug", { summary: "Queue health test bug", description: "Created by the queue health test", priority: "Low", labels: ["tenant-q"] })).created;
   const r = json(await call("get_queue_health", { label: "tenant-q" }));
   assert.equal(r.label, "tenant-q");
   assert.equal(r.open_total, 1);

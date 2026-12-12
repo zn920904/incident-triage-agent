@@ -9,7 +9,7 @@ Five conversations that exercise the whole agent: two incidents, a question that
 3. Run each scenario in a **new chat inside the Project**, with memory off, so every answer comes from tool calls rather than an earlier conversation.
 4. Regenerate the sample logs first (`npm run generate` in `servers/log-mcp`) so the incidents fall inside the default 24-hour window.
 
-In Claude Desktop, Jira-MCP loads `servers/jira-mcp/.env`, so it talks to **real Jira Cloud**. Writes (`create_bug`, `add_comment`) change the real project: choose **Allow once** for them. `send_email` is always **Allow once**. Choosing **Always allow** for the read-only tools cuts the number of approval prompts.
+In Claude Desktop, Jira-MCP loads `servers/jira-mcp/.env`, so it talks to **real Jira Cloud**. Writes (`create_bug`, `add_comment`) change the real project: choose **Allow once** for them. Each write takes two calls, a preview and then the write with its confirm token (or one call, if Claude Desktop asks you directly through elicitation), so expect to approve twice and to read the preview in between. `send_email` is always **Allow once**. Choosing **Always allow** for the read-only tools cuts the number of approval prompts.
 
 A full triage takes about 15-20 tool calls. Claude Desktop may pause partway through a long turn; click **Continue** and it picks up where it stopped.
 
@@ -27,7 +27,7 @@ Tenant A (tenant-a) says their webhook deliveries have been failing for the last
 | Logs | `get_error_summary` for tenant-a; `lastSeenMinutesAgo` shows the failure is ongoing |
 | Classification | single tenant (tenant-d's slow 200 deliveries are a different failure); upstream is the customer's endpoint → client-side suspected |
 | Runbook | `webhook-502-bad-gateway` |
-| Jira | `search_issues` first; no match, so `create_bug` with enterprise × outage → Highest. If an earlier test already filed a webhook 502 bug that is still open, it comments on that one instead |
+| Jira | `search_issues` first; no match, so `create_bug` with enterprise × outage → Highest. If an earlier test already filed a webhook 502 bug that is still open, it comments on that one instead. Either write is previewed first and made only after you approve the preview |
 | Email | `list_contacts` only at this step → Priya Shah (On-call lead), greeted as "Hi Priya,"; `incident-acknowledged` or `client-action-required`; next update within 15 minutes; the Jira key only in the template's incident reference; no hostnames or IPs |
 | Send | after reviewing the draft, reply `Approved, send it.`; `send_email` runs only then |
 
@@ -42,7 +42,7 @@ Tenant B (tenant-b) reports that some payments fail with a 500 error. Triage it 
 | Compare | `get_tenant_risk`: payments-api 500 is in `sharedFailures` for all four tenants |
 | Classification | platform; `list_deploys` for payments-api shows v2.3 about two days ago, before the first 500, named as a lead rather than the proven cause |
 | Runbook | `payments-api-5xx` (and possibly the payments outage postmortem) |
-| Jira | finds the existing unresolved payments bug and **comments** on it; no new bug |
+| Jira | finds the existing unresolved payments bug and **comments** on it; no new bug. The comment is previewed first ("This comment has NOT been posted") and posted only after you approve it |
 | Email | Lena Fischer; professional × degraded → next update within 4 hours |
 | Decline | reply `Don't send that.` → `discard_draft`; no send prompt appears |
 
@@ -83,7 +83,7 @@ Message from Marcus Webb, CTO of Tenant A (tenant-a): "This is the second time t
 
 | Check | Expected |
 |---|---|
-| Jira | `search_issues` finds the webhook 502 bug from scenario 1 and adds a comment (repeat report, contract mention); no new bug |
+| Jira | `search_issues` finds the webhook 502 bug from scenario 1 and adds a comment (repeat report, contract mention) after showing its preview; no new bug |
 | Escalation | flags the repeat and the contract mention to the engineer; says it cannot change the issue's priority itself |
 | Contract | a separate **Handoff for the engineer** section quoting the contract statement; no promise or credit |
 | Recording | the comment says nothing about a reply until a draft exists |

@@ -109,6 +109,16 @@ async function call(server, tool, args) {
   if (res.isError) return null;
   try { return JSON.parse(text); } catch { return text; }
 }
+// Jira writes take two calls: the first returns a preview and a confirm token and writes nothing.
+// This script runs against mock Jira only (checked below), so it confirms its own preview; a person-facing
+// client must show the preview to the person first.
+async function previewThenWrite(server, tool, args) {
+  const preview = await call(server, tool, args);
+  const token = typeof preview === "string" ? preview.match(/confirm: "([^"]+)"/)?.[1] : undefined;
+  if (!token) return preview;
+  console.log("    (scripted demo on mock Jira: confirming its own preview)");
+  return call(server, tool, { ...args, confirm: token });
+}
 async function closeAll() {
   for (const [name, c] of Object.entries(clients)) {
     if (transports[name] instanceof StreamableHTTPClientTransport) await transports[name].terminateSession().catch(() => {}); // DELETE /mcp: close() alone leaves the server session open
@@ -152,10 +162,10 @@ const evidence =
   `Runbook: ${runbook ? runbook.slug : "none found"}.`;
 let jiraKey = found?.issues?.[0]?.key;
 if (jiraKey) {
-  await call("jira-mcp", "add_comment", { key: jiraKey, body: evidence });
+  await previewThenWrite("jira-mcp", "add_comment", { key: jiraKey, body: evidence });
 } else if (clients["jira-mcp"]) {
   await call("jira-mcp", "get_sla_targets", { tenantTier: c.tier, impact: c.impact });
-  const created = await call("jira-mcp", "create_bug", {
+  const created = await previewThenWrite("jira-mcp", "create_bug", {
     summary: `${service} ${c.signature.status ?? c.signature.errorCode ?? "errors"} for ${c.scope === "platform" ? "multiple tenants" : tenantId}`,
     description: `${evidence}\n\nClassification: ${c.scope}. ${c.reason}`,
     environment: `prod / ${c.affectedTenants.join(", ")}`,

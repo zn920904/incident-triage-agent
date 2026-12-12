@@ -20,6 +20,8 @@ The script never sends email. It prints the draft for review and discards it, be
 
 ## Run
 
+Jira writes take two calls, a preview and then the write with the preview's confirm token. This script runs against mock Jira only, so it confirms its own previews and says so in its output; a client used by a person must show the preview first.
+
 The servers must be built first (`npm run build` in each `servers/*` folder), and the log data generated (`npm run generate` in `servers/log-mcp`).
 
 ```bash

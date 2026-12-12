@@ -67,6 +67,7 @@ Target: **21 tools, 7 resources** (19 tools built; the two marked "with ELK" com
 - **Tenant isolation**: every log query must include a `tenant_id`, and adapters enforce the filter, so one tenant's logs never leak into another's results.
 - **PII masking**: emails, IPs, bearer tokens and API keys are scrubbed from log lines before they reach the model.
 - **SLA-based triage**: bug priority comes from tenant tier × impact (see `jira://sla-policy`).
+- **Confirm-before-write Jira**: `create_bug` and `add_comment` first return a preview and write nothing; the write needs the person's yes through the client (MCP elicitation) or a confirm token bound by HMAC to the exact arguments, valid 5 minutes, per server process.
 - **Runbook search with BM25F**: field-weighted ranking with IDF over runbooks, postmortems and FAQs; error codes such as `ERR-429` are indexed as whole tokens.
 - **Human-in-the-loop email**: draft → confirm → send, template-only, with typed variables, a per-tenant recipient allowlist, a PII guard on every value, and rate limiting to prevent unintended replies or escalations.
 - **Production hardening**: Streamable HTTP transport, named API keys, Zod input validation, per-tool rate limits, response caching, structured logs without PII, dependency health checks and tests (see [Operations](#operations)).

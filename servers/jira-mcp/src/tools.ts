@@ -1,5 +1,7 @@
 // MCP tools: search_issues, get_issue, get_sla_targets, get_queue_health, create_bug, add_comment.
 // Inputs are validated with Zod; Jira failures become isError results with safe messages.
+// The two writes never run unseen: the first call returns a preview and writes nothing; the write happens only
+// when the person answers yes through the client (elicitation) or a second call carries the preview's token.
 
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
@@ -8,9 +10,12 @@ import { TTLCache, type ToolRuntime } from "./shared/observability.js";
 import { config } from "./runtime.js";
 import { JiraError, PRIORITIES, type JiraClient, type Priority } from "./jira/types.js";
 import { IMPACTS, IMPACT_DEFINITIONS, PRIORITY_TARGET_HOURS, SLA_POLICY, TIERS, priorityFor } from "./sla.js";
+import { WriteRefused, canonical, sign, verify } from "./confirm.js";
 
 const ok = (data: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] });
 const fail = (text: string) => ({ isError: true, content: [{ type: "text" as const, text }] });
+const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] });
+const CONFIRM = z.string().max(100).optional().describe("The token from the preview call, to write exactly that preview");
 
 // Expected Jira failures pass their message through; anything else is logged and reported generically
 async function guarded<T>(fn: () => Promise<T>) {
@@ -149,12 +154,57 @@ export function registerTools(server: McpServer, jira: JiraClient, projectKey: s
       }))
   );
 
+  // ── confirm before write ──────────────────────────────────────
+  // One flow for both writes. Prefixes say who stopped a write: "refused:" is this server (a stale or wrong
+  // token, a duplicate), "jira refused:" is Jira, "not written:" is the person.
+  async function confirmBeforeWrite(
+    tool: "create_bug" | "add_comment",
+    args: Record<string, unknown>,
+    confirm: string | undefined,
+    preview: () => Promise<string>,
+    write: () => Promise<object>,
+  ) {
+    const payload = canonical(tool, args);
+    try {
+      if (confirm) {
+        verify(payload, confirm);
+        const result = await write();
+        logger.info("jira_write", { tool, confirmedBy: "token" }); // who confirmed, never the content
+        return ok({ ...result, confirmedBy: "token" });
+      }
+      const summary = await preview();
+      // A client that can ask its user (elicitation) gets a yes/no from the person, not from the model
+      if (server.server.getClientCapabilities()?.elicitation) {
+        const answer = await server.server.elicitInput({
+          message: `${summary}\n\nWrite it?`,
+          requestedSchema: { type: "object", properties: { write: { type: "boolean", title: "Write this to Jira" } }, required: ["write"] },
+        });
+        if (answer.action === "accept" && answer.content?.write === true) {
+          const result = await write();
+          logger.info("jira_write", { tool, confirmedBy: "user" });
+          return text(`confirmed by the user; written:\n${JSON.stringify({ ...result, confirmedBy: "user" }, null, 2)}`);
+        }
+        logger.info("jira_write_declined", { tool, action: answer.action });
+        return text(`${summary}\n\nnot written: the user said ${answer.action === "accept" ? "no" : answer.action}`);
+      }
+      logger.info("jira_write_previewed", { tool });
+      return text(`${summary}\n\nShow this preview to the person you are working with. To write it, call ${tool} again with the same arguments and confirm: "${sign(payload)}" (valid 5 minutes).`);
+    } catch (err) {
+      if (err instanceof WriteRefused) return fail(`refused: ${err.message}`);
+      if (err instanceof JiraError) return fail(`jira refused: ${err.message}`);
+      logger.error("unexpected_error", { error: (err as Error).message, stack: (err as Error).stack });
+      return fail("Unexpected error while talking to Jira. See the server log for details.");
+    }
+  }
+  const target = jira.mode === "mock" ? `mock Jira (in memory), project ${projectKey}` : `Jira Cloud, project ${projectKey}`;
+  const indent = (t: string) => t.split("\n").map((l) => `    ${l}`).join("\n");
+
   // ── create_bug ────────────────────────────────────────────────
   server.registerTool(
     "create_bug",
     {
       description:
-        "File a new Bug (ticket) for an incident in Jira. Search with search_issues first. Priority comes from an explicit priority, or from the SLA policy (see get_sla_targets) when tenantTier and impact are given, otherwise Medium. The result includes the applied SLA targets. Refuses to create a duplicate of an unresolved bug with the same summary unless allowDuplicate is true.",
+        "File a new Bug (ticket) for an incident in Jira. Nothing is written unseen: the first call returns a preview (fields, priority from the SLA policy, similar open bugs) and, if the client cannot ask the person directly, a confirm token. Call again with the same arguments and that token to create it. Search with search_issues first. Priority comes from an explicit priority, or from the SLA policy (see get_sla_targets) when tenantTier and impact are given, otherwise Medium. Refuses a duplicate of an unresolved bug with the same summary unless allowDuplicate is true.",
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
       inputSchema: {
         summary: z.string().trim().min(5).max(255).describe("One-line summary, e.g. 'Webhook deliveries fail with 502 for tenant-a'"),
@@ -165,29 +215,51 @@ export function registerTools(server: McpServer, jira: JiraClient, projectKey: s
         impact: z.enum(IMPACTS).optional().describe("outage | degraded | minor (see get_sla_targets)"),
         labels: z.array(label).max(10).default([]).describe("Labels such as tenant-a, webhook, tls"),
         allowDuplicate: z.boolean().default(false).describe("Create even if an unresolved bug with the same summary exists"),
+        confirm: CONFIRM,
       },
     },
-    logged("create_bug", async ({ summary, description, environment, priority, tenantTier, impact, labels, allowDuplicate }) => {
+    logged("create_bug", async ({ confirm, ...args }) => {
+      const { summary, description, environment, priority, tenantTier, impact, labels, allowDuplicate } = args;
       if (!priority && (tenantTier ? !impact : !!impact)) { // one of the pair without the other
-        return fail("Pass both tenantTier and impact to derive priority from the SLA policy, or pass priority directly.");
+        return fail("refused: pass both tenantTier and impact to derive priority from the SLA policy, or pass priority directly.");
       }
       const sla = !priority && tenantTier && impact ? priorityFor(tenantTier, impact) : undefined;
       const finalPriority: Priority = priority ?? sla?.priority ?? "Medium";
       const prioritySource = priority ? "explicit" : sla ? `sla-policy (${tenantTier} × ${impact})` : "default";
+      // idempotency guard: the same incident reported twice should not create two bugs. Checked in the preview,
+      // so the person is never asked to approve a duplicate, and again at write time, since minutes may pass.
+      const duplicateCheck = async () => {
+        if (allowDuplicate) return [];
+        const { issues } = await jira.search({ text: summary, issueType: "Bug", unresolvedOnly: true, maxResults: 10 });
+        const dup = issues.find((i) => i.summary.trim().toLowerCase() === summary.toLowerCase());
+        if (dup) throw new WriteRefused(`an unresolved bug with this summary already exists: ${dup.key} (${dup.status}, ${dup.url}). Use add_comment on it, or set allowDuplicate to true.`);
+        return issues;
+      };
 
-      return guarded(async () => {
-        if (!allowDuplicate) { // idempotency guard: the same incident reported twice should not create two bugs
-          const { issues } = await jira.search({ text: summary, issueType: "Bug", unresolvedOnly: true, maxResults: 10 });
-          const dup = issues.find((i) => i.summary.trim().toLowerCase() === summary.toLowerCase());
-          if (dup) throw new JiraError(`An unresolved bug with this summary already exists: ${dup.key} (${dup.status}, ${dup.url}). Use add_comment on it, or set allowDuplicate to true.`, "bad_request");
-        }
-        const created = await jira.createBug({ summary, description, environment, priority: finalPriority, labels });
-        return {
-          mode: jira.mode, created, prioritySource, ...(sla ? { sla } : {}),
-          // Mock issues live in memory: say so, so the agent does not cite a key that vanishes after a restart
-          ...(jira.mode === "mock" ? { persistence: "Mock mode: this issue exists only until the Jira-MCP server restarts." } : {}),
-        };
-      });
+      return confirmBeforeWrite("create_bug", args, confirm,
+        async () => {
+          const similar = (await duplicateCheck()).slice(0, 3);
+          return [
+            "This bug has NOT been created. Preview:",
+            `  target: ${target}, issue type Bug`,
+            `  summary: ${summary}`,
+            `  priority: ${finalPriority} (${prioritySource})${sla ? `; first response ${sla.firstResponseMinutes} min, resolution ${sla.resolutionHours} h` : ""}`,
+            `  labels: ${labels.length ? labels.join(", ") : "none"}`,
+            ...(environment ? [`  environment: ${environment}`] : []),
+            `  similar open bugs: ${similar.length ? similar.map((i) => `${i.key} "${i.summary}" (${i.status})`).join("; ") : "none"}`,
+            "  description:",
+            indent(description),
+          ].join("\n");
+        },
+        async () => {
+          await duplicateCheck();
+          const created = await jira.createBug({ summary, description, environment, priority: finalPriority, labels });
+          return {
+            mode: jira.mode, created, prioritySource, ...(sla ? { sla } : {}),
+            // Mock issues live in memory: say so, so the agent does not cite a key that vanishes after a restart
+            ...(jira.mode === "mock" ? { persistence: "Mock mode: this issue exists only until the Jira-MCP server restarts." } : {}),
+          };
+        });
     })
   );
 
@@ -195,17 +267,31 @@ export function registerTools(server: McpServer, jira: JiraClient, projectKey: s
   server.registerTool(
     "add_comment",
     {
-      description: "Add a comment to an existing Jira issue, e.g. new evidence, a customer update or a runbook link. Comments cannot be edited or deleted through this server.",
+      description: "Add a comment to an existing Jira issue, e.g. new evidence, a customer update or a runbook link. Nothing is written unseen: the first call returns a preview (the issue and the exact comment) and, if the client cannot ask the person directly, a confirm token. Call again with the same key, body and that token to post it. Comments cannot be edited or deleted through this server.",
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
       inputSchema: {
         key: issueKey,
         body: z.string().trim().min(3).max(5_000).describe("Comment text; blank lines start new paragraphs"),
+        confirm: CONFIRM,
       },
     },
-    logged("add_comment", async ({ key, body }) => guarded(async () => {
-      const comment = await jira.addComment(key, body);
-      issueCache.invalidate(key);
-      return { key, comment };
-    }))
+    logged("add_comment", async ({ key, body, confirm }) =>
+      confirmBeforeWrite("add_comment", { key, body }, confirm,
+        async () => {
+          // Reading the issue first means a missing key fails here, before anyone is asked to approve
+          const issue = await jira.getIssue(key);
+          return [
+            "This comment has NOT been posted. Preview:",
+            `  target: ${target}`,
+            `  issue: ${issue.key} "${issue.summary}" (${issue.status}${issue.priority ? `, ${issue.priority}` : ""}), ${issue.comments.length} comment(s) so far`,
+            "  comment:",
+            indent(body),
+          ].join("\n");
+        },
+        async () => {
+          const comment = await jira.addComment(key, body);
+          issueCache.invalidate(key);
+          return { key, comment };
+        }))
   );
 }

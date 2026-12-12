@@ -62,6 +62,31 @@ Each change was reverted afterwards.
 
 - **Annotations.** `readOnlyHint` describes a tool to the client; it does not enforce anything. The read-only servers are read-only because no handler writes. Jira and email writes need approval for each call in the client.
 
+## Jira writes never run unseen
+
+`create_bug` and `add_comment` used to write on the first call, guarded only by the client's approval prompt, which shows the arguments as JSON. Now the first call is a preview that writes nothing, and the write needs either the person's yes through MCP elicitation or a confirm token: `<expiry>.<HMAC>` over the expiry, the tool name and the exact parsed arguments, with a per-process secret, valid 5 minutes.
+
+| What was tried | Result |
+|---|---|
+| Preview, then the same arguments with its token | written once, `confirmedBy: "token"` |
+| A token for one comment, sent with a different comment | `refused: confirm token does not match this exact write: preview it again`; nothing posted |
+| A token issued by another server process | `refused: confirm token does not match …` |
+| The token 6 minutes later | `refused: confirm token expired (5 minutes): preview it again` (4 minutes later still works) |
+| A changed expiry with the original MAC | reported as a mismatch, because the MAC is checked before the expiry |
+| A comment on an issue that does not exist | `jira refused: …` while building the preview; nobody is asked |
+| A bug whose summary matches an open bug | `refused: an unresolved bug with this summary already exists: INC-…` in the preview, and again at write time |
+| Elicitation: yes / no / decline / cancel | written in one call / `not written: the user said no` / `… decline` / `… cancel`, and nothing posted |
+
+The token proves the write was previewed by this server, recently, exactly as it is now. It does not prove that a person read the preview, because the token goes back to the model. Elicitation, when the client supports it, asks the person directly; otherwise the client's own approval prompt is where the person sees the call.
+
+Each rule has a test that fails without it:
+
+| Rule removed | Result |
+|---|---|
+| HMAC over the expiry only, not the write | 3 tests fail, including "a token for one comment does not post another" |
+| No preview: write on the first call, as before | 5 tests fail, including "a preview writes nothing" |
+| Duplicate check in the preview only, not at write time | "create_bug: the preview shows the priority …" fails: a reused token created a second bug |
+
 ## Bounded reads
 
 Every read has a size limit set in the schema, so one call cannot return an unbounded amount of text:
@@ -74,4 +99,4 @@ Every read has a size limit set in the schema, so one call cannot return an unbo
 
 ## Test counts after this review
 
-Log-MCP 36, Docs-MCP 26, Jira-MCP 30, Email-MCP 27, orchestrator 6: 125 in total.
+Log-MCP 36, Docs-MCP 26, Jira-MCP 38, Email-MCP 27, orchestrator 6: 133 in total.

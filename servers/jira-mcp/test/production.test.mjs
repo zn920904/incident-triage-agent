@@ -89,13 +89,21 @@ async function startHttp(keys = [{ name: "alice", key: "alice-key-123" }, { name
   return { base, connect, stop: async () => { await app.closeAll(); await new Promise((r) => server.close(r)); } };
 }
 
+// Writes take two calls: a preview that returns a confirm token, then the same arguments with that token
+const previewThenWrite = async (call, name, args) => {
+  const preview = await call(name, args);
+  const token = preview.content[0].text.match(/confirm: "([^"]+)"/)?.[1];
+  if (!token) return preview; // refused before a token was issued
+  return call(name, { ...args, confirm: token });
+};
+
 test("stdio: get_issue is cached, and add_comment drops the entry so the new comment shows", async () => {
   const s = await startStdio();
   try {
     const first = json(await s.call("get_issue", { key: "INC-4" }));
     assert.equal(first.cached, undefined);
     assert.equal(json(await s.call("get_issue", { key: "inc-4" })).cached, true); // normalized key hits the same entry
-    assert.ok(!(await s.call("add_comment", { key: "INC-4", body: "Customer jane.doe@acme.example confirmed the timeout" })).isError);
+    assert.ok(!(await previewThenWrite(s.call, "add_comment", { key: "INC-4", body: "Customer jane.doe@acme.example confirmed the timeout" })).isError);
     const after = json(await s.call("get_issue", { key: "INC-4" }));
     assert.equal(after.cached, undefined);
     assert.equal(after.commentCount, first.commentCount + 1);

@@ -87,10 +87,18 @@ test("a read-only call works over HTTP", async () => {
   await disconnect(c);
 });
 
+// Writes take two calls: a preview that returns a confirm token, then the same arguments with that token
+const previewThenWrite = async (call, name, args) => {
+  const preview = await call(name, args);
+  const token = preview.content[0].text.match(/confirm: "([^"]+)"/)?.[1];
+  if (!token) return preview; // refused before a token was issued
+  return call(name, { ...args, confirm: token });
+};
+
 test("all sessions share one Jira client: a bug filed in one session is found from another", async () => {
   const a = await connect();
   const b = await connect();
-  const created = json(await a.client.callTool({ name: "create_bug", arguments: { summary: "HTTP shared state check", description: "Filed by session A over HTTP", tenantTier: "starter", impact: "minor" } }));
+  const created = json(await previewThenWrite((name, args) => a.client.callTool({ name, arguments: args }), "create_bug", { summary: "HTTP shared state check", description: "Filed by session A over HTTP", tenantTier: "starter", impact: "minor" }));
   assert.equal(created.mode, "mock");
   const found = json(await b.client.callTool({ name: "search_issues", arguments: { text: "HTTP shared state check" } }));
   assert.ok(found.issues.some((i) => i.key === created.created.key));
