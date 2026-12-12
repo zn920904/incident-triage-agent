@@ -197,6 +197,29 @@ The OCI Logging mock turns each query into an LQL-style string and runs that str
 | Interpolation in the quantile (return the bucket's upper bound) | the quantile test fails |
 | Per-interval histograms in the mock's percentile | 3 tests fail, including parity with the file |
 
+## Prometheus
+
+Prometheus is a second network service, and PromQL a third query language built from values the model supplies.
+
+| Rule | Where |
+|---|---|
+| Bound to 127.0.0.1; no `--web.enable-admin-api`, no `--web.enable-remote-write-receiver`, no `--web.enable-lifecycle`: clients can query, not delete, write or stop it | `docker-compose.yml`; checked by `scripts/seed-prometheus.mjs` and `test:live:prometheus` |
+| Nothing is scraped; the data comes only from the generated metrics file, replaced on every seed | `prometheus/prometheus.yml`, `scripts/seed-prometheus.mjs` |
+| Label values must match `^[a-z0-9][a-z0-9-]*$` when the PromQL is built, and the seed script refuses other values when writing samples | `toPromql` in `servers/log-mcp/src/metrics/prometheus.ts`, `toOpenMetrics` |
+| `PROMETHEUS_URL` must not carry credentials; only GET requests to the two query endpoints are sent | `config.ts`, `PrometheusMetricSource` |
+| An unreachable or refusing Prometheus is reported with the fix, never with a stack trace; the other sources keep working | `PrometheusMetricSource.get` |
+
+| Rule removed | Result |
+|---|---|
+| The label value check in `toPromql` | "each query becomes four PromQL expressions …" fails: `tenant-a"} or vector(1) #` becomes part of the query |
+| Samples at the bucket start (no + 1 s) | 3 tests fail: buckets on a step's edge are counted in the wrong step |
+| Every latency bound written, zeros included | 3 tests fail: p95 from Prometheus differs from the file when a lower bucket is empty |
+| A cut last step queried separately | "a window that ends inside a step …" fails: buckets after the window's end are counted |
+| The + 999 ms on the cut step | the same test fails: a bucket starting less than a second before the end is dropped |
+| No credentials in `PROMETHEUS_URL` | the settings test fails |
+
+Not covered: Prometheus has no authentication (acceptable only because the port is bound to `127.0.0.1`), and the stand-in used by `npm test` is not Prometheus. `npm run test:live:prometheus` checks the real one.
+
 ## Correlating metrics, stack traces and deploys
 
 `correlate_metrics` reads every tenant's logs for one service and makes a claim (platform or customer) that an engineer may repeat to a customer.
@@ -256,4 +279,4 @@ Every read has a size limit set in the schema, so one call cannot return an unbo
 
 ## Test counts after this review
 
-Log-MCP 87, Docs-MCP 34, Jira-MCP 38, Email-MCP 27, orchestrator 14, repo scripts 16 (installer 10, seed 6): 216 in total. `npm run test:live` in Log-MCP adds 5 checks against a running Elasticsearch.
+Log-MCP 93, Docs-MCP 34, Jira-MCP 38, Email-MCP 27, orchestrator 14, repo scripts 19 (installer 10, Elasticsearch seed 6, Prometheus seed 3): 225 in total. `npm run test:live` in Log-MCP adds 5 checks against a running Elasticsearch, and `npm run test:live:prometheus` 4 against a running Prometheus.

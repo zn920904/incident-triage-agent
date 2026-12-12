@@ -10,11 +10,14 @@ export type SourceConfig =
   | { kind: "oci" }
   | { kind: "elk"; url: string; index: string; username: string; password: string };
 
+export interface MetricsConfig { default: "file" | "oci" | "prometheus"; prometheusUrl?: string }
+
 export interface Config {
   source: SourceConfig; // LOG_SOURCE: jsonl (default), elk or oci: the default source; the OCI mock is always added
   logFile: string; // JSONL log records (generated, git-ignored)
   deployFile: string; // JSONL deploy history (generated next to the log file, git-ignored)
   metricsFile: string; // JSONL L7 metrics in 5-minute buckets (generated next to the log file, git-ignored)
+  metrics: MetricsConfig; // METRICS_SOURCE: file (default), oci or prometheus; PROMETHEUS_URL adds Prometheus
   tenantsFile: string; // known tenants (committed)
   auditFile: string; // one JSON line per log query (git-ignored)
 }
@@ -27,9 +30,24 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     logFile,
     deployFile: pick("DEPLOY_FILE", join(dirname(logFile), "deploys.jsonl")),
     metricsFile: pick("METRICS_FILE", join(dirname(logFile), "metrics.jsonl")),
+    metrics: metricsConfig(env),
     tenantsFile: pick("TENANTS_FILE", join(REPO, "data", "tenants.json")),
     auditFile: pick("LOG_AUDIT_FILE", join(REPO, "data", "generated", "log-access-audit.jsonl")),
   };
+}
+
+// METRICS_SOURCE picks the default metric source. Prometheus is added when PROMETHEUS_URL is set or when it is the
+// default (then at http://127.0.0.1:9090 unless PROMETHEUS_URL says otherwise). The URL must not carry credentials.
+function metricsConfig(env: NodeJS.ProcessEnv): MetricsConfig {
+  const kind = env.METRICS_SOURCE?.trim() || "file";
+  if (kind !== "file" && kind !== "oci" && kind !== "prometheus") throw new Error(`METRICS_SOURCE must be file, oci or prometheus, not "${kind}"`);
+  const raw = env.PROMETHEUS_URL?.trim() || (kind === "prometheus" ? "http://127.0.0.1:9090" : "");
+  if (!raw) return { default: kind };
+  let url: URL;
+  try { url = new URL(raw); } catch { throw new Error(`PROMETHEUS_URL is not a URL: "${raw}"`); }
+  if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error("PROMETHEUS_URL must start with http:// or https://");
+  if (url.username || url.password) throw new Error("PROMETHEUS_URL must not contain credentials");
+  return { default: kind, prometheusUrl: url.origin };
 }
 
 // LOG_SOURCE=elk reads Elasticsearch with a read-only user. Credentials come from the environment

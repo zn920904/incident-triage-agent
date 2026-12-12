@@ -50,7 +50,7 @@ Done in 13 tool calls. Jira key: INC-7. Nothing was sent.
 | `npm run demo:platform` | A platform-wide incident: payments-api 500 in every tenant; comments on the existing payments bug instead of filing a new one |
 | `npm run demo:oci` | The same triage reading the OCI Logging mock; each log result shows the LQL that ran |
 | `npm run demo:elk` | The same triage reading Elasticsearch; needs Docker and the one-time setup in [Elasticsearch (optional)](#elasticsearch-optional) |
-| `npm run test:all` | Every test suite: 216 tests, about 25 s |
+| `npm run test:all` | Every test suite: 225 tests, about 25 s |
 | `npm run eval` | The benchmark: 26 incidents (20 main, 5 holdout, 1 regression), scored against expected answers ([results](eval/RESULTS.md)); add `-- --check` to fail on any regression, as CI does |
 | `npm run install-clients` | Add the four servers to Claude Desktop, Claude Code, Cursor and VS Code (dry run first; see [Installing into MCP clients](#installing-into-mcp-clients)) |
 
@@ -68,6 +68,10 @@ flowchart TB
     Host <-->|MCP| Docs["Docs-MCP"]
     Host <-->|MCP| Email["Email-MCP"]
 
+    Log --> MRouter{"Metric sources"}
+    MRouter --> Prom[("Prometheus<br/>local Docker, PromQL")]
+    MRouter --> OCIM[("OCI Monitoring (MQL)<br/>mock adapter")]
+    MRouter --> MFile[("metrics file<br/>local default")]
     Log --> Router{"Source router"}
     Router --> ELK[("Elasticsearch<br/>local Docker")]
     Router --> OCI[("OCI Logging (LQL)<br/>mock adapter")]
@@ -105,7 +109,7 @@ The [triage orchestrator](orchestrator/README.md) is a scripted host that runs t
 ### Key design points
 
 - **Dual-source log routing**: one query interface with two backends, Elasticsearch and OCI Logging (a mock that runs LQL-style queries), plus the JSONL file for local work. `LOG_SOURCE` sets the default; any call can name another with `source`. Each answer says which source answered and shows the query in that backend's own language (`nativeQuery`: LQL or Elasticsearch query DSL).
-- **L7 metrics**: `get_service_metrics` gives request rate, 5xx and 4xx counts and p95 latency per service (all tenants or one), from a metrics file or an OCI Monitoring mock that runs MQL-style queries. p95 comes from a latency histogram, computed as Prometheus's `histogram_quantile` does, so a failure's start and size can be read next to the logs and the deploy history.
+- **L7 metrics**: `get_service_metrics` gives request rate, 5xx and 4xx counts and p95 latency per service (all tenants or one), from a metrics file, a local Prometheus (PromQL) or an OCI Monitoring mock that runs MQL-style queries. p95 comes from a latency histogram, computed as Prometheus's `histogram_quantile` does (tests require Prometheus and the file to give identical series), so a failure's start and size can be read next to the logs and the deploy history.
 - **Metrics × stack traces × deploys**: `correlate_metrics` finds when a service's failure began from its hourly 5xx (or p95 latency), groups stack traces by fingerprint (exception + top frames of the platform's code, no line numbers) and names the service whose code threw, then checks the deploy history. A new exception in the service's own code after its deploy is a platform regression; failures against an outside host with no stack are the customer's side. Each verdict lists its reasons, and a deploy is always called a lead, not proof.
 - **Tenant isolation**: every log query must include a `tenant_id`, and adapters enforce the filter, so one tenant's logs never leak into another's results.
 - **PII masking**: emails, IPv4/IPv6 addresses, phone numbers, bearer and Basic credentials, API keys and card numbers are replaced with placeholders before log text reaches the model. Email-MCP uses the same rules (one source, `shared/pii.ts`) to block them from customer emails.
@@ -125,7 +129,7 @@ The [triage orchestrator](orchestrator/README.md) is a scripted host that runs t
 |---|---|---|
 | Application logs | **Synthetic JSONL** (`data/generated/`, `npm run generate`) | ~7,100 records over 7 days for 4 tenants, mirroring INC-4..9, with fake PII to exercise masking. The payments 500s carry Java-style stack traces. Each failing incident request also has an upstream hop with the same request ID, so it can be followed across services |
 | Elasticsearch | **Real** (local Docker, `docker-compose.yml`) | The same synthetic logs, loaded by `npm run seed-elk`; `LOG_SOURCE=elk` switches Log-MCP to it behind the same `LogSource` interface |
-| L7 metrics | **Synthetic** (`data/generated/metrics.jsonl`) | The same requests counted per 5 minutes, service and tenant: status classes and a latency histogram. Read directly or through the OCI Monitoring mock (MQL-style queries) |
+| L7 metrics | **Synthetic** (`data/generated/metrics.jsonl`) | The same requests counted per 5 minutes, service and tenant: status classes and a latency histogram. Read directly, through the OCI Monitoring mock (MQL-style queries), or from a **real** local Prometheus (Docker) loaded by `npm run seed-prometheus` |
 | OCI Logging | **Mock adapter** | Same interface. Each query is written as an LQL-style search string, then parsed and run over the generated logs; the string is returned as `nativeQuery` |
 | Jira | **Real** (Jira Cloud free plan) | Bugs are created through the REST API |
 | Runbooks, postmortems, FAQs | Written for this project (`docs/kb/`) | 15 docs: 502, 503/504, TLS handshake, cert expiry, webhook signature and delays, payments 500, search reindex, login, CSV export, rate limiting, SLA |
@@ -140,12 +144,13 @@ All logs and tenants are synthetic. No real customer data is used. The simulated
 
 | What | Result | How to reproduce |
 |---|---|---|
-| Automated tests | **216 passing** across 6 suites: log-mcp 87, docs-mcp 34, jira-mcp 38, email-mcp 27, orchestrator 14, repo scripts 16. Unit, integration and stdio end-to-end tests, a stdout protocol check per server, and query-parity tests that compare every log and metric backend with the file it reads | `npm run test:all` |
+| Automated tests | **225 passing** across 6 suites: log-mcp 93, docs-mcp 34, jira-mcp 38, email-mcp 27, orchestrator 14, repo scripts 19. Unit, integration and stdio end-to-end tests, a stdout protocol check per server, and query-parity tests that compare every log and metric backend with the file it reads | `npm run test:all` |
 | Live Elasticsearch | 5 checks: same records and summaries as the file for every tenant, the reader's limits, PII fields not searchable | `npm run test:live` in `servers/log-mcp` (needs Docker) |
+| Live Prometheus | 4 checks: same services and time range as the file; the same series for every service, tenant scope and step (and a window that ends inside a step); the same `correlate_metrics` verdicts; no admin, remote-write or lifecycle API | `npm run test:live:prometheus` in `servers/log-mcp` (needs Docker) |
 | Scripted triage | Single-tenant (webhooks 502): single-tenant, outage, runbook `webhook-502-bad-gateway`, Highest bug, draft to the on-call lead, 13 tool calls. Platform-wide (payments 500): all 4 tenants, degraded, comment on the existing bug, 12 tool calls. About 1 s each. The same verdict from the file, the OCI Logging mock and Elasticsearch | `npm run demo`, `npm run demo:platform`, `npm run demo:oci`, `npm run demo:elk` |
 | Claude Desktop | 8 scenarios with real Jira Cloud: two incidents, a question that is not an incident, an internal overview, a repeat complaint, learnings, request tracing with classification, and platform-or-customer from metrics, stack traces and deploys | [DESKTOP_RESULTS.md](orchestrator/DESKTOP_RESULTS.md) |
 | Security | Each safeguard was removed once to show which test fails without it | [SECURITY_REVIEW.md](docs/SECURITY_REVIEW.md) |
-| CI | Every push and pull request: install from lock files, shared-file check, all 216 tests, and the benchmark with a regression gate; no secrets or Docker needed | [.github/workflows/ci.yml](.github/workflows/ci.yml) |
+| CI | Every push and pull request: install from lock files, shared-file check, all 225 tests, and the benchmark with a regression gate; no secrets or Docker needed | [.github/workflows/ci.yml](.github/workflows/ci.yml) |
 
 ### Benchmark
 
@@ -203,7 +208,8 @@ incident-triage-agent/
 ├── scripts/                     # setup, test-all, install.mjs (MCP client installer), seed-elk.mjs, sync-shared, their tests, lab-home.sh
 ├── eval/                        # benchmark: incidents/, holdout/, regression/ (cases + expected answers), baseline.json, gate.json, build-case.mjs, run.mjs, RESULTS.md
 ├── .github/workflows/ci.yml     # CI: tests and the benchmark's regression gate on every push
-├── docker-compose.yml           # Elasticsearch, bound to 127.0.0.1
+├── prometheus/prometheus.yml    # Prometheus config: no scrape targets, data is backfilled
+├── docker-compose.yml           # Elasticsearch and Prometheus, both bound to 127.0.0.1
 ├── .env.example                 # ELASTIC_PASSWORD for Docker Compose and the seed script only
 └── README.md
 ```
@@ -212,7 +218,7 @@ incident-triage-agent/
 
 ## Tech stack
 
-TypeScript · Node.js · `@modelcontextprotocol/sdk` · Zod · Express · Elasticsearch · Jira Cloud REST API · Docker Compose · Claude
+TypeScript · Node.js · `@modelcontextprotocol/sdk` · Zod · Express · Elasticsearch · Prometheus (PromQL) · Jira Cloud REST API · Docker Compose · Claude
 
 ---
 
@@ -226,9 +232,8 @@ TypeScript · Node.js · `@modelcontextprotocol/sdk` · Zod · Express · Elasti
 | Log-MCP: Elasticsearch source (read-only user, strict mapping) | ✅ |
 | Log-MCP: OCI Logging mock, source chosen per call | ✅ |
 | Log-MCP: request correlation, failure classification | ✅ |
-| Log-MCP: L7 metrics (file, OCI Monitoring mock) | ✅ |
+| Log-MCP: L7 metrics (file, OCI Monitoring mock, Prometheus) | ✅ |
 | Log-MCP: correlating metrics, stack-trace fingerprints and deploys | ✅ |
-| Log-MCP: Prometheus backend for metrics | planned |
 | Email-MCP: typed templates, human approval, send limits | ✅ |
 | Triage workflow across all servers | ✅ |
 | Streamable HTTP + API-key auth | ✅ |
@@ -264,6 +269,23 @@ npm run demo:elk                                      # the demo triage, reading
 - **Read-only user.** `triage_reader` has `read` on the log index and nothing else: it cannot write, delete, read cluster settings or manage users. The seed script checks this after creating it, and `test:live` checks it again.
 - **Strict mapping.** A field the mapping does not list is rejected, and one rejected document stops the load. PII fields (`userEmail`, `clientIp`) have no index and no doc values: they are returned for masking but cannot be searched, even by a query sent straight to Elasticsearch.
 - **Same results as the file.** The tests run the adapter's queries against an in-memory stand-in and compare every result with the JSONL adapter's; `test:live` repeats that against the real cluster.
+
+### Prometheus (optional)
+
+`get_service_metrics` and `correlate_metrics` read the generated metrics file by default. To read the same metrics from a local Prometheus:
+
+```bash
+docker compose up -d prometheus                       # Prometheus 3 on 127.0.0.1:9090; nothing is scraped
+npm run seed-prometheus                               # backfill data/generated/metrics.jsonl with promtool, then check the count
+echo "PROMETHEUS_URL=http://127.0.0.1:9090" >> servers/log-mcp/.env   # adds "prometheus" as a metric source
+(cd servers/log-mcp && npm run test:live:prometheus)  # compare Prometheus with the file, and check it is read-only
+```
+
+After `npm run generate` or `npm run setup`, run `npm run seed-prometheus` again: it replaces the data, since the metrics are generated relative to now. `METRICS_SOURCE=prometheus` makes Prometheus the default metric source.
+
+- **Backfilled, not scraped.** Each 5-minute bucket becomes one sample at the bucket start + 1 s: requests by status class, and a cumulative latency histogram with every bound written, zeros included. A step's value is `sum_over_time` over the step, evaluated at its end, so counts are exact (`increase()` would extrapolate); a step cut short by the window's end is queried separately over just the part inside the window.
+- **Read-only for clients.** No admin API, no remote-write receiver and no lifecycle API; the seed script and `test:live:prometheus` check all three. Prometheus has no authentication, so the port is bound to 127.0.0.1 only.
+- **Same series as the file.** The tests run the adapter against an in-memory stand-in that reads the seed script's output; `test:live:prometheus` repeats it against the real Prometheus, including `correlate_metrics` verdicts.
 
 ### Installing into MCP clients
 

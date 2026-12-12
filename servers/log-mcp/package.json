@@ -8,6 +8,7 @@
     "generate": "node dist/generate.js",
     "test": "tsc && MCP_LOG_FILE=off node --test",
     "test:live": "tsc && MCP_LOG_FILE=off node --env-file-if-exists=.env --test test-live/elk-live.mjs",
+    "test:live:prometheus": "tsc && MCP_LOG_FILE=off node --env-file-if-exists=.env --test test-live/prometheus-live.mjs",
     "inspect": "npx @modelcontextprotocol/inspector node dist/index.js",
     "start:http": "node dist/http.js",
     "inspect:http": "npx @modelcontextprotocol/inspector --transport http --server-url http://127.0.0.1:3201/mcp --header \"x-api-key: $MCP_API_KEY\"",

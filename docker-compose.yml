@@ -1,4 +1,4 @@
-# Local Elasticsearch for log-mcp (LOG_SOURCE=elk).
+# Local Elasticsearch for log-mcp (LOG_SOURCE=elk), and Prometheus for its metrics (see the prometheus service).
 # Security is on (the elastic superuser needs ELASTIC_PASSWORD from .env), HTTP runs without TLS because the
 # port is bound to 127.0.0.1 only: nothing outside this machine can connect. Not a production setup.
 #   docker compose up -d                       start (first run downloads the image, about 1 GB)
@@ -29,5 +29,30 @@ services:
       timeout: 5s
       retries: 30
 
+  # Prometheus for log-mcp's metrics. Nothing is scraped: scripts/seed-prometheus.mjs backfills the generated
+  # metrics with promtool. No --web.enable-admin-api and no --web.enable-remote-write-receiver: clients can query,
+  # not delete or write. No authentication, so the port is bound to 127.0.0.1 only.
+  #   docker compose up -d prometheus          start (about 300 MB image)
+  #   npm run seed-prometheus                  load data/generated/metrics.jsonl (replaces what is there)
+  prometheus:
+    image: prom/prometheus:${PROMETHEUS_VERSION:-v3.5.0}
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=30d
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./data/generated/prometheus-import:/import:ro
+      - promdata:/prometheus
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:9090/-/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
 volumes:
   esdata:
+  promdata:

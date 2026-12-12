@@ -14,6 +14,8 @@ import { registerResources } from "./resources.js";
 import { logger } from "./runtime.js";
 import { FileMetricSource } from "./metrics/file.js";
 import { OciMonitoringMockSource } from "./metrics/oci-mql-mock.js";
+import { PrometheusMetricSource } from "./metrics/prometheus.js";
+import type { MetricSource } from "./metrics/types.js";
 import { MetricsService } from "./metrics/service.js";
 import { registerMetricTools } from "./metric-tools.js";
 
@@ -35,9 +37,13 @@ export async function setup() {
   const source = sources[0];
   const logs = new LogService(sources, loadTenants(cfg.tenantsFile), cfg.auditFile);
   const deploys = DeployHistory.fromFile(cfg.deployFile);
-  // Metrics: the generated file, and the OCI Monitoring mock over the same file. Both read it at first use, so a
-  // missing file is reported by the tool call, not at startup.
-  const metrics = new MetricsService([new FileMetricSource(cfg.metricsFile), new OciMonitoringMockSource(cfg.metricsFile)], new Set(logs.tenants.map((t) => t.id)), cfg.auditFile);
+  // Metrics: the generated file and the OCI Monitoring mock over it (both read at first use, so a missing file is
+  // reported by the tool call, not at startup), plus Prometheus when configured. METRICS_SOURCE picks the default.
+  const metricList: MetricSource[] = [new FileMetricSource(cfg.metricsFile), new OciMonitoringMockSource(cfg.metricsFile)];
+  if (cfg.metrics.prometheusUrl) metricList.push(new PrometheusMetricSource(cfg.metrics.prometheusUrl));
+  const wanted = { file: "metrics-file", oci: "oci-monitoring-mock", prometheus: "prometheus" }[cfg.metrics.default];
+  metricList.sort((a, b) => Number(b.name === wanted) - Number(a.name === wanted)); // the default first
+  const metrics = new MetricsService(metricList, new Set(logs.tenants.map((t) => t.id)), cfg.auditFile);
   // Elasticsearch may still be starting: the server starts anyway and each tool call reports the problem
   const banner = await source.stats()
     .then((s) => `${s.records} log records for ${s.tenants.length} tenants (${s.oldest} .. ${s.newest}) from ${source.description}; sources: ${sources.map((x) => x.name).join(", ")}`)

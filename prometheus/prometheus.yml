@@ -1,0 +1,7 @@
+# Prometheus for log-mcp's metrics (METRICS_SOURCE=prometheus or PROMETHEUS_URL).
+# Nothing is scraped: the history is backfilled from data/generated/metrics.jsonl by scripts/seed-prometheus.mjs,
+# so the series hold exactly the numbers in the file. The admin API and the remote-write receiver stay off (they
+# are not enabled in docker-compose.yml), so a client can query but cannot delete or write data.
+global:
+  scrape_interval: 1m
+scrape_configs: []
