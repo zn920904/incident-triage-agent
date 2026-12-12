@@ -11,8 +11,8 @@ export interface SentRecord {
   subject: string;
   body: string;
   templateId: string;
-  jiraKey: string;
-  dedupeKey: string; // tenant + recipient + template + incident (+ status), used for duplicate warnings
+  jiraKey?: string; // absent for templates that answer a question rather than an incident
+  dedupeKey: string; // tenant + recipient + template + incident or topic (+ status), used for duplicate warnings
   draftId: string;
 }
 

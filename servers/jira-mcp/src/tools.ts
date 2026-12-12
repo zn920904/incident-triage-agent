@@ -106,16 +106,18 @@ export function registerTools(server: McpServer, jira: JiraClient, projectKey: s
   server.registerTool(
     "get_queue_health",
     {
-      description: `Internal overview of the open incident queue in project ${projectKey}: unresolved issues by priority, which are past their resolution target and the oldest one. The target for a priority is the shortest resolutionHours the SLA policy gives it (see get_sla_targets). Use it for questions about the queue ("how is the backlog?", "what is overdue?"), not for a single incident. as_of is when Jira was read: say the figures are as of that time. For one tenant, pass its label (e.g. tenant-a).`,
+      description: `Internal overview of the open incident queue in project ${projectKey}: unresolved Bugs (by default) by priority, which are past their resolution target and the oldest one. The target for a priority is the shortest resolutionHours the SLA policy gives it (see get_sla_targets). Use it for questions about the queue ("how is the backlog?", "what is overdue?"), not for a single incident. as_of is when Jira was read: say the figures are as of that time. For one tenant, pass its label (e.g. tenant-a).`,
       annotations: { readOnlyHint: true, openWorldHint: true },
       inputSchema: {
         label: label.optional().describe("Only issues with this label, e.g. tenant-a"),
+        issueType: z.string().trim().max(40).default("Bug").describe('Issue type to count (default "Bug", so tasks and stories do not count as incidents); "all" counts every type'),
       },
     },
-    logged("get_queue_health", async ({ label: lbl }) =>
+    logged("get_queue_health", async ({ label: lbl, issueType }) =>
       guarded(async () => {
         const LIMIT = 100;
-        const { issues } = await jira.search({ unresolvedOnly: true, label: lbl, maxResults: LIMIT });
+        const type = issueType.toLowerCase() === "all" ? undefined : issueType;
+        const { issues } = await jira.search({ unresolvedOnly: true, label: lbl, issueType: type, maxResults: LIMIT });
         const now = Date.now();
         const byPriority: Record<string, number> = Object.fromEntries(PRIORITIES.map((p) => [p, 0]));
         const rows = issues.map((i) => {
@@ -134,6 +136,7 @@ export function registerTools(server: McpServer, jira: JiraClient, projectKey: s
         return {
           mode: jira.mode,
           as_of: new Date(now).toISOString(),
+          issueType: type ?? "all",
           ...(lbl ? { label: lbl } : {}),
           open_total: rows.length,
           open_by_priority: byPriority,

@@ -21,7 +21,7 @@ export interface Draft {
   to: string;
   recipientName: string;
   templateId: string;
-  jiraKey: string;
+  jiraKey?: string; // absent for question-answered
   dedupeKey: string;
   subject: string;
   body: string;
@@ -79,9 +79,11 @@ export class Mailer {
 
       const now = this.now();
       const r = compose(template, input.variables, { tier: tenant.tier, recipientName: contact.name, now });
-      const jiraKey = String(r.values.jiraKey);
+      // Incident templates are keyed by Jira issue; the question template by its topic
+      const jiraKey = r.values.jiraKey !== undefined ? String(r.values.jiraKey) : undefined;
+      const subjectRef = jiraKey ?? `topic:${String(r.values.topic ?? "").toLowerCase()}`;
       const status = r.values.status ? `/${r.values.status}` : "";
-      const dedupeKey = `${tenant.id}/${contact.email.toLowerCase()}/${template.id}/${jiraKey}${status}`;
+      const dedupeKey = `${tenant.id}/${contact.email.toLowerCase()}/${template.id}/${subjectRef}${status}`;
 
       const draft: Draft = {
         draftId: id("DFT"),
@@ -103,7 +105,7 @@ export class Mailer {
       const prior = this.outbox.since(new Date(now.getTime() - DUPLICATE_WINDOW_MS)).filter((s) => s.dedupeKey === dedupeKey);
       if (prior.length) {
         const last = prior[prior.length - 1];
-        warnings.push(`The same ${template.id} email for ${jiraKey} was already sent to this recipient at ${last.sentAt} (${last.messageId}). Confirm a resend is intended.`);
+        warnings.push(`The same ${template.id} email ${jiraKey ? `for ${jiraKey}` : "on this topic"} was already sent to this recipient at ${last.sentAt} (${last.messageId}). Confirm a resend is intended.`);
       }
       this.log({ ...base, event: "draft", tenantId: tenant.id, templateId: template.id, jiraKey, draftId: draft.draftId });
       return { ...draft, warnings };

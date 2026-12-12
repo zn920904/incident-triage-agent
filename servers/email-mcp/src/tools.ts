@@ -31,20 +31,20 @@ export function registerTools(server: McpServer, mailer: Mailer, runtime: ToolRu
   server.registerTool(
     "list_templates",
     {
-      description: "List the customer incident email templates, when to use each, and their typed variables. Values marked derivedByServer are computed from tenant tier and inputs and cannot be supplied.",
+      description: "List the customer email templates (four for incidents, one for questions that are not incidents), when to use each, and their typed variables. Values marked derivedByServer are computed from tenant tier and inputs and cannot be supplied.",
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       inputSchema: {},
     },
     logged("list_templates", async () => guarded(() => ({ templates: describeTemplates() })))
   );
 
-  const tenantId = z.string().trim().toLowerCase().regex(/^tenant-[a-z0-9]+$/, "Tenant IDs look like tenant-a").describe("Tenant the incident belongs to, e.g. tenant-a");
+  const tenantId = z.string().trim().toLowerCase().regex(/^tenant-[a-z0-9]+$/, "Tenant IDs look like tenant-a").describe("Tenant the email is for, e.g. tenant-a");
 
   // ── list_contacts ─────────────────────────────────────────────
   server.registerTool(
     "list_contacts",
     {
-      description: "List a tenant's customer contacts: the people who may receive incident emails for one tenant (name, email, role) and the tenant's support tier. Call this to find the recipient's address before draft_email; never guess an address.",
+      description: "List a tenant's customer contacts: the people who may receive support emails for one tenant (name, email, role) and the tenant's support tier. Call this to find the recipient's address before draft_email; never guess an address.",
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       inputSchema: { tenantId },
     },
@@ -56,8 +56,8 @@ export function registerTools(server: McpServer, mailer: Mailer, runtime: ToolRu
     "draft_email",
     {
       description:
-        `Render a customer incident email from a template and keep it as a draft for 10 minutes. Nothing is sent. ` +
-        `The recipient must be a listed contact of the same tenant as the incident (see list_contacts); the greeting uses their listed name. Variables are typed (see list_templates); all problems are reported at once. ` +
+        `Render a customer email from a template and keep it as a draft for 10 minutes. Nothing is sent. ` +
+        `The recipient must be a listed contact of the same tenant (see list_contacts); the greeting uses their first name from the list. Variables are typed (see list_templates); all problems are reported at once. ` +
         `${CONTENT_RULES} After drafting, show the recipient, subject, body and any warnings to the user and wait for explicit approval before calling send_email.`,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
       inputSchema: {
@@ -109,7 +109,7 @@ export function registerTools(server: McpServer, mailer: Mailer, runtime: ToolRu
           throw new EmailError("Nothing was sent: confirmSend must be true. To cancel, call discard_draft instead (or do nothing; the draft expires).");
         }
         const r = mailer.send(draftId);
-        return { status: "sent (mock delivery)", messageId: r.messageId, sentAt: r.sentAt, to: r.to, subject: r.subject, jiraKey: r.jiraKey };
+        return { status: "sent (mock delivery)", messageId: r.messageId, sentAt: r.sentAt, to: r.to, subject: r.subject, ...(r.jiraKey ? { jiraKey: r.jiraKey } : {}) };
       }))
   );
 

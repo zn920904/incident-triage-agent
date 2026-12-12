@@ -119,9 +119,9 @@ test("recipient must be a contact of the same tenant (case-insensitive)", () => 
   const d = mailer.createDraft({ ...ack(), to: "OnCall@Tenant-A.example" });
   assert.equal(d.to, "oncall@tenant-a.example");
   assert.equal(d.tier, "enterprise");
-  assert.match(d.body, /^Hi Priya Shah,/); // greeting comes from the contact list
+  assert.match(d.body, /^Hi Priya,/); // greeting: first name from the contact list
   const cto = mailer.createDraft({ ...ack(), to: "cto@tenant-a.example" });
-  assert.match(cto.body, /^Hi Marcus Webb,/);
+  assert.match(cto.body, /^Hi Marcus,/);
   // the name cannot be supplied by the caller
   rejects(() => mailer.createDraft(ack({ contactName: "Jordan Lee" })), /contactName cannot be supplied; the server fills it in/);
   assert.deepEqual(mailer.directory.contacts("TENANT-A").contacts.map((c) => c.name), ["Priya Shah", "Marcus Webb"]);
@@ -180,6 +180,48 @@ test("per-tenant limit (10/hour) applies across recipients", () => {
   assert.match(mailer.send(mailer.createDraft(update()).draftId).messageId, /^MSG-/);
 });
 
+// ── question-answered: a reply without a Jira key ─────────────
+const question = (over = {}) => ({
+  tenantId: "tenant-c",
+  to: "admin@tenant-c.example",
+  templateId: "question-answered",
+  variables: { topic: "API rate limits", answer: "Each API key can send up to 600 requests per minute. When you get a 429, wait for the Retry-After time, then retry with exponential backoff.", ...over },
+});
+
+test("question-answered needs no Jira key and greets by first name", () => {
+  const { mailer } = setup();
+  const d = mailer.createDraft(question());
+  assert.equal(d.subject, "Re: API rate limits");
+  assert.match(d.body, /^Hi Tom,\n\nThank you for your question about API rate limits\./);
+  assert.match(d.body, /600 requests per minute/);
+  assert.ok(!/INC-\d/.test(d.subject + d.body), "no incident reference in a question reply");
+  assert.equal(d.jiraKey, undefined);
+  // a Jira key is not a variable of this template
+  rejects(() => mailer.createDraft(question({ jiraKey: "INC-7" })), /unknown variable\(s\): jiraKey/);
+});
+
+test("question-answered keeps every safeguard of the incident templates", () => {
+  const { mailer } = setup();
+  rejects(() => mailer.createDraft({ ...question(), to: "oncall@tenant-a.example" }), /not a listed contact of tenant-c/);
+  rejects(() => mailer.createDraft(question({ answer: "Ask ops@acme-corp.example to raise it." })), /answer contains an email address/);
+  rejects(() => mailer.createDraft(question({ answer: "Your key [API_KEY] hit the limit." })), /masked placeholder \[API_KEY\]/);
+  rejects(() => mailer.createDraft(question({ topic: "x".repeat(81) })), /topic is longer than 80 characters/);
+  rejects(() => mailer.createDraft(question({ answer: "" })), /answer is required/);
+});
+
+test("question replies are sent once, stored without a Jira key, flagged as repeats and rate limited", () => {
+  const { mailer, outbox, advance } = setup();
+  const sent = mailer.send(mailer.createDraft(question()).draftId);
+  assert.equal(outbox.all()[0].jiraKey, undefined);
+  assert.equal(outbox.all()[0].dedupeKey, "tenant-c/admin@tenant-c.example/question-answered/topic:api rate limits");
+  assert.match(sent.messageId, /^MSG-/);
+  assert.match(mailer.createDraft(question()).warnings.join(" "), /question-answered email on this topic was already sent/);
+  assert.equal(mailer.createDraft(question({ topic: "Webhook retries" })).warnings.length, 0);
+  // the per-recipient limit counts question replies too
+  for (let i = 0; i < 2; i++) { advance(1); mailer.send(mailer.createDraft(question({ topic: `Topic ${i}` })).draftId); }
+  rejects(() => mailer.send(mailer.createDraft(question({ topic: "One more" })).draftId), /this recipient \(3 emails per hour\)/);
+});
+
 // ── audit ──────────────────────────────────────────────────────
 test("audit log records drafts, sends, discards and rejections without raw addresses", () => {
   const { mailer, auditPath } = setup();
@@ -227,7 +269,7 @@ test("stdio: tools, annotations, resource, draft -> discard, draft -> send", asy
     assert.equal(send.annotations.openWorldHint, true);
 
     const res = await client.readResource({ uri: "email://templates" });
-    assert.equal(JSON.parse(res.contents[0].text).templates.length, 4);
+    assert.equal(JSON.parse(res.contents[0].text).templates.length, 5);
 
     const bad = await client.callTool({ name: "draft_email", arguments: update({ nextUpdateHours: "4 hours" }) });
     assert.equal(bad.isError, true);

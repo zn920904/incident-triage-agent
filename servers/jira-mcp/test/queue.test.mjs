@@ -27,6 +27,7 @@ test("get_queue_health counts the seeded unresolved bugs by priority and dates t
   const r = json(await call("get_queue_health"));
   assert.equal(r.mode, "mock");
   assert.ok(Date.parse(r.as_of) >= before - 1000);
+  assert.equal(r.issueType, "Bug"); // tasks and stories are not incidents
   assert.equal(r.open_total, 3); // INC-4 High, INC-5 Highest, INC-6 Medium
   assert.deepEqual(r.open_by_priority, { Highest: 1, High: 1, Medium: 1, Low: 0, Lowest: 0 });
   assert.ok(!("truncated" in r));
@@ -49,6 +50,15 @@ test("a new bug is counted at once and is not overdue", async () => {
   assert.equal(r.open_by_priority.Low, 1);
   assert.equal(r.past_target_count, 0);
   assert.equal(r.oldest_open.key, created.key);
+});
+
+test("issueType narrows or widens what is counted", async () => {
+  const tasks = json(await call("get_queue_health", { issueType: "Task" }));
+  assert.equal(tasks.issueType, "Task");
+  assert.equal(tasks.open_total, 0); // the mock project holds Bugs only
+  const all = json(await call("get_queue_health", { issueType: "all" }));
+  assert.equal(all.issueType, "all");
+  assert.ok(all.open_total >= 3);
 });
 
 test("get_queue_health is read-only and rejects labels with spaces", async () => {

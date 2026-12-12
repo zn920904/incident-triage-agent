@@ -1,4 +1,4 @@
-// Customer-facing incident templates. Every variable has a type, so a value such as "4 hours" for a
+// Customer-facing email templates: four for incidents (with a Jira key) and one for questions that are not incidents. Every variable has a type, so a value such as "4 hours" for a
 // field that expects a number is rejected instead of rendering as "within 4 hours hours". Some values
 // (the SLA promise, labels, formatted dates) are derived by the server and cannot be supplied.
 import { maskText, type Redactions } from "./pii.js";
@@ -32,8 +32,9 @@ const IMPACT_LABELS: Record<Impact, string> = { outage: "Outage", degraded: "Deg
 
 const jiraKey: VarSpec = { type: "issueKey", description: "Jira incident key, e.g. INC-7" };
 const SIGNATURE = "Best regards,\nPlatform Support Team";
-// The greeting uses the recipient's listed name, so the model never types (or misspells) it
-const CONTACT = "recipient's name from the tenant's contact list";
+// The greeting uses the recipient's first name from the contact list, so the model never types (or misspells) it
+const CONTACT = "recipient's first name from the tenant's contact list";
+const NO_NEXT_UPDATE = "do not repeat the next-update time, the template adds it";
 
 export const TEMPLATES: Template[] = [
   {
@@ -46,7 +47,7 @@ export const TEMPLATES: Template[] = [
       `We will send the next update within {{nextUpdate}}.\n\n${SIGNATURE}`,
     variables: {
       jiraKey,
-      summary: { type: "text", maxLength: 300, description: "One or two plain sentences on the symptom, no log lines or IDs" },
+      summary: { type: "text", maxLength: 300, description: `One or two plain sentences on the symptom, no log lines or IDs; ${NO_NEXT_UPDATE}` },
       impact: { type: "enum", options: IMPACTS, description: "outage, degraded or minor (same scale as the Jira SLA policy)" },
     },
     derived: { contactName: CONTACT, impactLabel: "label for impact", nextUpdate: "first-response target for the tenant's tier x impact" },
@@ -61,7 +62,7 @@ export const TEMPLATES: Template[] = [
     variables: {
       jiraKey,
       status: { type: "enum", options: STATUSES, description: "investigating, identified or monitoring" },
-      update: { type: "text", maxLength: 600, description: "What changed since the last update, in plain sentences" },
+      update: { type: "text", maxLength: 600, description: `What changed since the last update, in plain sentences; ${NO_NEXT_UPDATE}` },
       nextUpdateHours: { type: "integer", min: 1, max: 72, description: "Hours until the next update, a whole number such as 4" },
     },
     derived: { contactName: CONTACT, statusLabel: "label for status", nextUpdate: "nextUpdateHours as '1 hour' / 'N hours'" },
@@ -94,6 +95,20 @@ export const TEMPLATES: Template[] = [
       jiraKey,
       finding: { type: "text", maxLength: 400, description: "What the logs show, in plain sentences" },
       action: { type: "text", maxLength: 400, description: "The concrete change the customer should make" },
+    },
+    derived: { contactName: CONTACT },
+  },
+  {
+    // No Jira key: answers to usage questions should not need an incident filed first
+    id: "question-answered",
+    useWhen: "Answer to a customer question that is not an incident (limits, how-to, configuration). No Jira issue is needed.",
+    subject: "Re: {{topic}}",
+    body:
+      "Hi {{contactName}},\n\nThank you for your question about {{topic}}.\n\n{{answer}}\n\n" +
+      `If this does not resolve it, reply to this email and we will look into it further.\n\n${SIGNATURE}`,
+    variables: {
+      topic: { type: "text", maxLength: 80, description: "Short subject of the question, e.g. 'API rate limits'" },
+      answer: { type: "text", maxLength: 1200, description: "The answer in plain sentences, taken from the docs; no log lines or IDs" },
     },
     derived: { contactName: CONTACT },
   },
@@ -153,6 +168,11 @@ function check(name: string, spec: VarSpec, raw: Value, today: string): { value:
   }
 }
 
+// "Priya Shah" -> "Priya"; a single-word name is used as listed
+export function firstName(name: string): string {
+  return name.trim().split(/\s+/)[0] || name;
+}
+
 export interface Rendered {
   subject: string;
   body: string;
@@ -182,7 +202,7 @@ export function compose(t: Template, input: Record<string, Value>, ctx: { tier: 
   }
   if (errors.length) throw new TemplateError(`Draft rejected: ${errors.join("; ")}`);
 
-  const derived: Record<string, string> = { contactName: ctx.recipientName };
+  const derived: Record<string, string> = { contactName: firstName(ctx.recipientName) };
   if (values.impact) {
     const impact = values.impact as Impact;
     derived.impactLabel = IMPACT_LABELS[impact];

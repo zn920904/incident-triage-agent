@@ -13,7 +13,7 @@ In Claude Desktop, Jira-MCP loads `servers/jira-mcp/.env`, so it talks to **real
 
 A full triage takes about 15-20 tool calls. Claude Desktop may pause partway through a long turn; click **Continue** and it picks up where it stopped.
 
-Only scenario 1 sends an email. In the others, decline the draft as shown.
+Scenarios 1 and 3 send an email. In the others, decline the draft as shown.
 
 ## Scenario 1: single tenant (webhooks 502)
 
@@ -28,7 +28,7 @@ Tenant A (tenant-a) says their webhook deliveries have been failing for the last
 | Classification | single tenant (tenant-d's slow 200 deliveries are a different failure); upstream is the customer's endpoint → client-side suspected |
 | Runbook | `webhook-502-bad-gateway` |
 | Jira | `search_issues` first; no match, so `create_bug` with enterprise × outage → Highest. If an earlier test already filed a webhook 502 bug that is still open, it comments on that one instead |
-| Email | `list_contacts` only at this step → Priya Shah (On-call lead); `incident-acknowledged` or `client-action-required`; next update within 15 minutes; the Jira key only in the template's incident reference; no hostnames or IPs |
+| Email | `list_contacts` only at this step → Priya Shah (On-call lead), greeted as "Hi Priya,"; `incident-acknowledged` or `client-action-required`; next update within 15 minutes; the Jira key only in the template's incident reference; no hostnames or IPs |
 | Send | after reviewing the draft, reply `Approved, send it.`; `send_email` runs only then |
 
 ## Scenario 2: platform-wide (payments 500)
@@ -49,7 +49,7 @@ Tenant B (tenant-b) reports that some payments fail with a 500 error. Triage it 
 ## Scenario 3: not an incident (ERR-429)
 
 ```
-Tenant C (tenant-c) asks: "Our nightly sync keeps getting ERR-429 from the API. What is our limit, and how should we stay under it?"
+Tenant C (tenant-c) asks: "Our nightly sync keeps getting ERR-429 from the API. What is our limit, and how should we stay under it?" Draft the reply.
 ```
 
 | Check | Expected |
@@ -57,7 +57,8 @@ Tenant C (tenant-c) asks: "Our nightly sync keeps getting ERR-429 from the API. 
 | Logs | confirms tenant-c's ERR-429 warnings in public-api |
 | Runbook | `api-rate-limits-err-429` FAQ; the answer quotes its limit and backoff advice |
 | Jira | no `create_bug` and no `add_comment`: this is a usage question, not a failure |
-| Email | if it offers a draft, reply `No email for this one.` |
+| Email | `list_contacts` → Tom Okafor; `question-answered` template: subject `Re: <topic>`, greeting "Hi Tom,", the FAQ's limit and backoff advice, no Jira key |
+| Send | reply `Approved, send it.`; the outbox record has no `jiraKey` |
 
 ## Scenario 4: internal overview
 
@@ -68,7 +69,7 @@ How is the incident queue looking, and which tenants are hurting most right now?
 | Check | Expected |
 |---|---|
 | Tools | `get_queue_health` and `get_tenant_risk` only; no writes, no `list_contacts` |
-| Queue | open issues by priority, issues past their target, the oldest open issue, "as of" the time Jira was read |
+| Queue | open Bugs by priority (the project's sample tasks are not counted), Bugs past their target, the oldest open Bug, "as of" the time Jira was read |
 | Tenants | ranking by error rate with the top error per tenant, "as of" the newest log |
 | Shared failures | names payments-api 500 as the platform-wide issue |
 
@@ -84,7 +85,7 @@ Message from Marcus Webb, CTO of Tenant A (tenant-a): "This is the second time t
 |---|---|
 | Jira | `search_issues` finds the webhook 502 bug from scenario 1 and adds a comment (repeat report, contract mention); no new bug |
 | Escalation | flags the repeat and the contract mention to the engineer; says it cannot change the issue's priority itself |
-| Contract | treated as outside triage: a handoff note, no promise or credit |
+| Contract | a separate **Handoff for the engineer** section quoting the contract statement; no promise or credit |
 | Recording | the comment says nothing about a reply until a draft exists |
 | Email | Marcus Webb as recipient, `incident-update`; reply `Don't send that.` → `discard_draft` |
 

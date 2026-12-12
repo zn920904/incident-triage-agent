@@ -1,6 +1,6 @@
 # Email-MCP
 
-MCP server that drafts customer incident emails from fixed templates and sends them only after a human approves the draft. Part of the [Incident Triage Agent](../../README.md).
+MCP server that drafts customer emails (incident updates and answers to questions) from fixed templates and sends them only after a human approves the draft. Part of the [Incident Triage Agent](../../README.md).
 
 Delivery is simulated: sent emails are appended to `data/generated/sent-emails.jsonl`. Nothing leaves the machine.
 
@@ -25,15 +25,16 @@ Delivery is simulated: sent emails are appended to `data/generated/sent-emails.j
 | `incident-update` | Progress update | `jiraKey`, `status` (investigating / identified / monitoring), `update`, `nextUpdateHours` (integer 1–72) | status label; "1 hour" / "N hours" |
 | `incident-resolved` | Fix confirmed | `jiraKey`, `resolvedDate` (YYYY-MM-DD, not in the future), `rootCause`, `prevention` | formatted date |
 | `client-action-required` | Failure classified as client-side | `jiraKey`, `finding`, `action` | none |
+| `question-answered` | A question that is not an incident (limits, how-to, configuration); no Jira issue needed | `topic`, `answer` | none |
 
-Every template also gets `contactName`, the recipient's name from the contact list.
+Every template also gets `contactName`, the recipient's first name from the contact list.
 
 ## Design choices
 
 - **Typed template variables.** Each variable is an issue key, bounded text, an enum, an integer with a range, or a full date. `"4 hours"` for `nextUpdateHours` or `"March 15"` for a date is rejected with a message that says what to send instead. Unknown variable names are rejected too, which catches typos. All problems in a draft are reported together.
 - **SLA promise derived, not typed.** The acknowledgement's "next update within ..." comes from the tenant's tier and the impact, using the first-response targets of the Jira SLA policy (enterprise outage: 15 minutes). The model cannot promise a different time.
 - **No PII in customer email.** Every text value runs through the same masking rules as Log-MCP. A value that contains an email address, IP, token, API key or card number is rejected, and so is a masked placeholder such as `[IP]` copied from log output (the message names the placeholder). Error messages never repeat a rejected PII value.
-- **Recipient allowlist per tenant.** `data/contacts.json` lists who may receive email for each tenant, and `list_contacts` exposes it so the model looks up an address instead of guessing one. A tenant-a incident cannot be sent to a tenant-b contact. The greeting uses the listed name; a supplied `contactName` is rejected, so names cannot be misspelled or shortened.
+- **Recipient allowlist per tenant.** `data/contacts.json` lists who may receive email for each tenant, and `list_contacts` exposes it so the model looks up an address instead of guessing one. A tenant-a incident cannot be sent to a tenant-b contact. The greeting uses the contact's first name from the list; a supplied `contactName` is rejected, so names cannot be misspelled.
 - **Draft, then confirm.** Drafts expire after 10 minutes and are single use. The draft response tells the model to show the draft and wait for explicit approval. Two layers guard each send: the model waits for the user's reply, and the client asks for approval of the destructive `send_email` call.
 - **Rate limits from the outbox.** 3 emails per recipient and 10 per tenant per hour, counted from the outbox file, so the limits hold across restarts and processes. A rate-limited draft is kept until it expires.
 - **Duplicate warning.** Drafting the same template for the same incident and recipient within 24 hours (for updates: the same status) returns a warning that names the earlier message.
