@@ -12,6 +12,10 @@ import { registerTools } from "./tools.js";
 import { DeployHistory } from "./deploys.js";
 import { registerResources } from "./resources.js";
 import { logger } from "./runtime.js";
+import { FileMetricSource } from "./metrics/file.js";
+import { OciMonitoringMockSource } from "./metrics/oci-mql-mock.js";
+import { MetricsService } from "./metrics/service.js";
+import { registerMetricTools } from "./metric-tools.js";
 
 export const NAME = "log-mcp";
 export const VERSION = "0.1.0";
@@ -31,6 +35,9 @@ export async function setup() {
   const source = sources[0];
   const logs = new LogService(sources, loadTenants(cfg.tenantsFile), cfg.auditFile);
   const deploys = DeployHistory.fromFile(cfg.deployFile);
+  // Metrics: the generated file, and the OCI Monitoring mock over the same file. Both read it at first use, so a
+  // missing file is reported by the tool call, not at startup.
+  const metrics = new MetricsService([new FileMetricSource(cfg.metricsFile), new OciMonitoringMockSource(cfg.metricsFile)], new Set(logs.tenants.map((t) => t.id)), cfg.auditFile);
   // Elasticsearch may still be starting: the server starts anyway and each tool call reports the problem
   const banner = await source.stats()
     .then((s) => `${s.records} log records for ${s.tenants.length} tenants (${s.oldest} .. ${s.newest}) from ${source.description}; sources: ${sources.map((x) => x.name).join(", ")}`)
@@ -38,7 +45,8 @@ export async function setup() {
   return {
     register(server: McpServer) {
       registerTools(server, logs, undefined, deploys);
-      registerResources(server, logs);
+      registerMetricTools(server, metrics);
+      registerResources(server, logs, metrics);
     },
     health: async () => { // the source answers and still holds records; counts only, no log content
       // log_source is the default; every other source is checked as log_source:<name>

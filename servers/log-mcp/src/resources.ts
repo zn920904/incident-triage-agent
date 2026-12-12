@@ -2,16 +2,17 @@
 // logs://tenants/{tenantId}/recent-errors (one tenant's error summary for the last 24 hours, masked).
 import { ResourceTemplate, type McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { LogService, UnknownTenantError, resolveWindow } from "./logs.js";
+import type { MetricsService } from "./metrics/service.js";
 
 const notFound = (msg: string) => Object.assign(new Error(msg), { code: -32002 }); // MCP "resource not found"
 const json = (uri: URL, data: unknown) => ({ contents: [{ uri: uri.href, mimeType: "application/json", text: JSON.stringify(data, null, 2) }] });
 
-export function registerResources(server: McpServer, logs: LogService): void {
+export function registerResources(server: McpServer, logs: LogService, metrics?: MetricsService): void {
   server.registerResource(
     "log-sources",
     "logs://sources",
-    { title: "Log sources", description: "Configured log sources, known tenants, data time range and masking rules", mimeType: "application/json" },
-    async (uri) => json(uri, await logs.sources())
+    { title: "Log sources", description: "Configured log and metric sources, known tenants, data time range and masking rules", mimeType: "application/json" },
+    async (uri) => json(uri, { ...(await logs.sources()), ...(metrics ? { metricSources: await metrics.describe() } : {}) })
   );
 
   server.registerResource(

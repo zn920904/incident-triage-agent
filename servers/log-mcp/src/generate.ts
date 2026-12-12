@@ -2,13 +2,15 @@
 // Scenarios mirror the Jira incidents INC-4..9; error codes match docs-mcp's runbooks.
 // Messages deliberately contain fake PII (.example emails, documentation IP ranges, test card numbers,
 // fake tokens) so the masking can be tested. Nothing here is real customer data.
-// Also writes the deploy history (deploys.jsonl next to the log file, or --deploys-out <file>).
+// Also writes the deploy history (deploys.jsonl next to the log file, or --deploys-out <file>) and the L7 metrics
+// counted from the same requests (metrics.jsonl next to the log file, or --metrics-out <file>).
 // Usage: npm run generate [-- --out <file>] [-- --end <ISO time>]
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { loadConfig } from "./config.js";
 import type { LogRecord } from "./sources/types.js";
 import type { DeployRecord } from "./deploys.js";
+import { deriveMetricRows } from "./metrics/types.js";
 
 const arg = (name: string) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : undefined; };
 const out = arg("out") ?? loadConfig().logFile;
@@ -122,6 +124,13 @@ records.sort((a, b) => a.timestamp.localeCompare(b.timestamp));
 mkdirSync(dirname(out), { recursive: true });
 writeFileSync(out, records.map((r) => JSON.stringify(r)).join("\n") + "\n");
 process.stderr.write(`Wrote ${records.length} log records (${at(7 * 24 * HOUR)} .. ${end.toISOString()}) to ${out}\n`);
+
+// L7 metrics, counted from the same requests as an exporter in each service would: 5-minute buckets per service
+// and tenant with status classes and a latency histogram. Derived after the logs, so the logs are unchanged.
+const metricsOut = arg("metrics-out") ?? join(dirname(out), "metrics.jsonl");
+const metricRows = deriveMetricRows(records);
+writeFileSync(metricsOut, metricRows.map((r) => JSON.stringify(r)).join("\n") + "\n");
+process.stderr.write(`Wrote ${metricRows.length} metric buckets to ${metricsOut}\n`);
 
 // Deploy history. Fixed offsets, no random numbers, so the log records above stay exactly as before.
 // payments-api v2.3 lands just before INC-5's 500s begin (they start within the last 48 hours);

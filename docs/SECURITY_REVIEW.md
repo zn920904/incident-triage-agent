@@ -177,6 +177,26 @@ The OCI Logging mock turns each query into an LQL-style string and runs that str
 | The one-tenant check in `run` | "the mock refuses queries without exactly one plain tenant filter …" fails |
 | Masking `nativeQuery` | "one LogService, several sources …" fails: an email typed as an error code would come back unmasked |
 
+## Metrics and the OCI Monitoring mock
+
+`get_service_metrics` reads counts and latencies, never text, and its mock backend runs MQL-style strings, a second query language where a value could change the query. `service` and `tenantId` come from the model.
+
+| Rule | Where |
+|---|---|
+| Metric rows hold service, tenant, counts and a latency histogram only: no message, route, user or address | `MetricRow`, `deriveMetricRows` in `servers/log-mcp/src/metrics/types.ts` |
+| Every dimension value must match `^[a-z0-9][a-z0-9-]*$` when the MQL is built and again when it is parsed; the grammar allows two metrics, three dimensions, `sum()` and `percentile(q)` | `toMql`, `parseMql` in `metrics/oci-mql-mock.ts` |
+| A tenant must be a known one; without a tenant the series is all tenants together (counts only) | `MetricsService.serviceMetrics` |
+| `source` and `step` are enums; every call writes an audit line with the source and filters | `metric-tools.ts`, `metrics/service.ts` |
+
+| Rule removed | Result |
+|---|---|
+| The value check in `toMql` | "each query becomes four MQL strings …" fails: `auth", tenantId = "tenant-b` becomes part of the query |
+| The value check in `parseMql` | "the MQL parser refuses anything outside its small grammar …" fails |
+| The tenant check in the service | 2 tests fail: an unknown tenant gets an empty series instead of an error |
+| The tenant filter when summing rows | 4 tests fail, including parity with the mock: one tenant's series would include every tenant |
+| Interpolation in the quantile (return the bucket's upper bound) | the quantile test fails |
+| Per-interval histograms in the mock's percentile | 3 tests fail, including parity with the file |
+
 ## Request correlation and failure classification
 
 `correlate_request` takes a request ID from the model, and `classify_failure` makes a claim (where the problem sits) that an engineer may repeat to a customer.
@@ -203,10 +223,10 @@ Every read has a size limit set in the schema, so one call cannot return an unbo
 
 | Tool | Limit | Over the limit |
 |---|---|---|
-| `search_logs`, `get_error_summary`, `get_tenant_risk`, `list_deploys`, `correlate_request`, `classify_failure` | window at most 7 days (`sinceMinutes` ≤ 10080); `search_logs` at most 100 records; `correlate_request` at most 100 timeline records | JSON-RPC -32602 before the handler runs |
+| `search_logs`, `get_error_summary`, `get_tenant_risk`, `list_deploys`, `correlate_request`, `classify_failure`, `get_service_metrics` | window at most 7 days (`sinceMinutes` ≤ 10080); `get_service_metrics` at most 120 points by default; `search_logs` at most 100 records; `correlate_request` at most 100 timeline records | JSON-RPC -32602 before the handler runs |
 | `get_doc` | at most 120 body lines per call; `start` and `next` page through the rest | -32602 for `lines` over 120; a tool error naming the valid range for `start` past the end |
 | `list_deploys` | `service` must be one that has deploys (enum built from the history) | -32602 listing the valid services |
 
 ## Test counts after this review
 
-Log-MCP 65, Docs-MCP 34, Jira-MCP 38, Email-MCP 27, orchestrator 14, repo scripts 15 (installer 10, seed 5): 193 in total. `npm run test:live` in Log-MCP adds 5 checks against a running Elasticsearch.
+Log-MCP 75, Docs-MCP 34, Jira-MCP 38, Email-MCP 27, orchestrator 14, repo scripts 15 (installer 10, seed 5): 203 in total. `npm run test:live` in Log-MCP adds 5 checks against a running Elasticsearch.

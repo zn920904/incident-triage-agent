@@ -50,7 +50,7 @@ Done in 13 tool calls. Jira key: INC-7. Nothing was sent.
 | `npm run demo:platform` | A platform-wide incident: payments-api 500 in every tenant; comments on the existing payments bug instead of filing a new one |
 | `npm run demo:oci` | The same triage reading the OCI Logging mock; each log result shows the LQL that ran |
 | `npm run demo:elk` | The same triage reading Elasticsearch; needs Docker and the one-time setup in [Elasticsearch (optional)](#elasticsearch-optional) |
-| `npm run test:all` | Every test suite: 193 tests, about 25 s |
+| `npm run test:all` | Every test suite: 203 tests, about 25 s |
 | `npm run eval` | The benchmark: 26 incidents (20 main, 5 holdout, 1 regression), scored against expected answers ([results](eval/RESULTS.md)); add `-- --check` to fail on any regression, as CI does |
 | `npm run install-clients` | Add the four servers to Claude Desktop, Claude Code, Cursor and VS Code (dry run first; see [Installing into MCP clients](#installing-into-mcp-clients)) |
 
@@ -93,11 +93,11 @@ The [triage orchestrator](orchestrator/README.md) is a scripted host that runs t
 
 ## MCP servers
 
-**23 tools, 7 resources**, all built.
+**24 tools, 7 resources**, all built.
 
 | Server | Tools | Resources |
 |---|---|---|
-| **Log-MCP** (JSONL, Elasticsearch, OCI Logging mock ✅) | `search_logs`, `get_error_summary`, `get_tenant_risk`, `list_deploys`, `correlate_request`, `classify_failure` ✅ | `logs://tenants/{tenantId}/recent-errors`, `logs://sources` |
+| **Log-MCP** (logs: JSONL, Elasticsearch, OCI Logging mock; metrics: file, OCI Monitoring mock ✅) | `search_logs`, `get_error_summary`, `get_tenant_risk`, `list_deploys`, `correlate_request`, `classify_failure`, `get_service_metrics` ✅ | `logs://tenants/{tenantId}/recent-errors`, `logs://sources` |
 | **Jira-MCP** ✅ | `search_issues`, `get_issue`, `get_sla_targets`, `get_queue_health`, `create_bug`, `add_comment` | `jira://issues/{key}`, `jira://sla-policy` |
 | **Docs-MCP** ✅ | `search_docs`, `get_doc`, `list_docs`, `suggest_related_docs`, `read_learnings`, `write_learnings` | `docs://index`, `docs://{slug}` |
 | **Email-MCP** ✅ | `list_contacts`, `list_templates`, `draft_email`, `send_email`, `discard_draft` | `email://templates` |
@@ -105,6 +105,7 @@ The [triage orchestrator](orchestrator/README.md) is a scripted host that runs t
 ### Key design points
 
 - **Dual-source log routing**: one query interface with two backends, Elasticsearch and OCI Logging (a mock that runs LQL-style queries), plus the JSONL file for local work. `LOG_SOURCE` sets the default; any call can name another with `source`. Each answer says which source answered and shows the query in that backend's own language (`nativeQuery`: LQL or Elasticsearch query DSL).
+- **L7 metrics**: `get_service_metrics` gives request rate, 5xx and 4xx counts and p95 latency per service (all tenants or one), from a metrics file or an OCI Monitoring mock that runs MQL-style queries. p95 comes from a latency histogram, computed as Prometheus's `histogram_quantile` does, so a failure's start and size can be read next to the logs and the deploy history.
 - **Tenant isolation**: every log query must include a `tenant_id`, and adapters enforce the filter, so one tenant's logs never leak into another's results.
 - **PII masking**: emails, IPv4/IPv6 addresses, phone numbers, bearer and Basic credentials, API keys and card numbers are replaced with placeholders before log text reaches the model. Email-MCP uses the same rules (one source, `shared/pii.ts`) to block them from customer emails.
 - **Explainable classification**: `classify_failure` names a failure category and the rule that matched, reading HTTP status, error code, upstream host and latency before any message words, and says `unknown` rather than guess. When a failure began is looked up over the full 7 days, so a short window cannot hide a deploy made before it; a deploy shortly before the first error is reported as a lead, not proof.
@@ -123,6 +124,7 @@ The [triage orchestrator](orchestrator/README.md) is a scripted host that runs t
 |---|---|---|
 | Application logs | **Synthetic JSONL** (`data/generated/`, `npm run generate`) | ~7,100 records over 7 days for 4 tenants, mirroring INC-4..9, with fake PII to exercise masking. Each failing incident request also has an upstream hop with the same request ID, so it can be followed across services |
 | Elasticsearch | **Real** (local Docker, `docker-compose.yml`) | The same synthetic logs, loaded by `npm run seed-elk`; `LOG_SOURCE=elk` switches Log-MCP to it behind the same `LogSource` interface |
+| L7 metrics | **Synthetic** (`data/generated/metrics.jsonl`) | The same requests counted per 5 minutes, service and tenant: status classes and a latency histogram. Read directly or through the OCI Monitoring mock (MQL-style queries) |
 | OCI Logging | **Mock adapter** | Same interface. Each query is written as an LQL-style search string, then parsed and run over the generated logs; the string is returned as `nativeQuery` |
 | Jira | **Real** (Jira Cloud free plan) | Bugs are created through the REST API |
 | Runbooks, postmortems, FAQs | Written for this project (`docs/kb/`) | 15 docs: 502, 503/504, TLS handshake, cert expiry, webhook signature and delays, payments 500, search reindex, login, CSV export, rate limiting, SLA |
@@ -137,12 +139,12 @@ All logs and tenants are synthetic. No real customer data is used. The simulated
 
 | What | Result | How to reproduce |
 |---|---|---|
-| Automated tests | **193 passing** across 6 suites: log-mcp 65, docs-mcp 34, jira-mcp 38, email-mcp 27, orchestrator 14, repo scripts 15. Unit, integration and stdio end-to-end tests, a stdout protocol check per server, and query-parity tests that compare every log backend with the JSONL file | `npm run test:all` |
+| Automated tests | **203 passing** across 6 suites: log-mcp 75, docs-mcp 34, jira-mcp 38, email-mcp 27, orchestrator 14, repo scripts 15. Unit, integration and stdio end-to-end tests, a stdout protocol check per server, and query-parity tests that compare every log and metric backend with the file it reads | `npm run test:all` |
 | Live Elasticsearch | 5 checks: same records and summaries as the file for every tenant, the reader's limits, PII fields not searchable | `npm run test:live` in `servers/log-mcp` (needs Docker) |
 | Scripted triage | Single-tenant (webhooks 502): single-tenant, outage, runbook `webhook-502-bad-gateway`, Highest bug, draft to the on-call lead, 13 tool calls. Platform-wide (payments 500): all 4 tenants, degraded, comment on the existing bug, 12 tool calls. About 1 s each. The same verdict from the file, the OCI Logging mock and Elasticsearch | `npm run demo`, `npm run demo:platform`, `npm run demo:oci`, `npm run demo:elk` |
 | Claude Desktop | 7 scenarios with real Jira Cloud: two incidents, a question that is not an incident, an internal overview, a repeat complaint, learnings, and request tracing with classification | [DESKTOP_RESULTS.md](orchestrator/DESKTOP_RESULTS.md) |
 | Security | Each safeguard was removed once to show which test fails without it | [SECURITY_REVIEW.md](docs/SECURITY_REVIEW.md) |
-| CI | Every push and pull request: install from lock files, shared-file check, all 193 tests, and the benchmark with a regression gate; no secrets or Docker needed | [.github/workflows/ci.yml](.github/workflows/ci.yml) |
+| CI | Every push and pull request: install from lock files, shared-file check, all 203 tests, and the benchmark with a regression gate; no secrets or Docker needed | [.github/workflows/ci.yml](.github/workflows/ci.yml) |
 
 ### Benchmark
 
@@ -223,6 +225,8 @@ TypeScript · Node.js · `@modelcontextprotocol/sdk` · Zod · Express · Elasti
 | Log-MCP: Elasticsearch source (read-only user, strict mapping) | ✅ |
 | Log-MCP: OCI Logging mock, source chosen per call | ✅ |
 | Log-MCP: request correlation, failure classification | ✅ |
+| Log-MCP: L7 metrics (file, OCI Monitoring mock) | ✅ |
+| Log-MCP: metrics and stack-trace correlation; Prometheus backend | planned |
 | Email-MCP: typed templates, human approval, send limits | ✅ |
 | Triage workflow across all servers | ✅ |
 | Streamable HTTP + API-key auth | ✅ |

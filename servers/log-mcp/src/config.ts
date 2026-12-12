@@ -14,6 +14,7 @@ export interface Config {
   source: SourceConfig; // LOG_SOURCE: jsonl (default), elk or oci: the default source; the OCI mock is always added
   logFile: string; // JSONL log records (generated, git-ignored)
   deployFile: string; // JSONL deploy history (generated next to the log file, git-ignored)
+  metricsFile: string; // JSONL L7 metrics in 5-minute buckets (generated next to the log file, git-ignored)
   tenantsFile: string; // known tenants (committed)
   auditFile: string; // one JSON line per log query (git-ignored)
 }
@@ -25,6 +26,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     source: sourceConfig(env),
     logFile,
     deployFile: pick("DEPLOY_FILE", join(dirname(logFile), "deploys.jsonl")),
+    metricsFile: pick("METRICS_FILE", join(dirname(logFile), "metrics.jsonl")),
     tenantsFile: pick("TENANTS_FILE", join(REPO, "data", "tenants.json")),
     auditFile: pick("LOG_AUDIT_FILE", join(REPO, "data", "generated", "log-access-audit.jsonl")),
   };
