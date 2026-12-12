@@ -89,7 +89,7 @@ for (const c of cases) {
       // correlate_metrics for the reported service: verdict, the owner of the new stack, affected tenants, onset
       const r = await call(log, "correlate_metrics", { service, tenantId: tenant });
       got.correlateSide = r.verdict?.likelySide ?? null;
-      got.stackOwner = r.stacks?.find((s) => s.newSinceFailureBegan)?.codeOwner ?? null;
+      got.stackOwner = r.stacks?.find((s) => s.newSinceFailureBegan || s.rateJumped)?.codeOwner ?? null; // the stack the verdict rests on: new, or known with a jumped rate
       got.affected = (r.affectedTenants ?? []).map((t) => t.tenantId).sort();
       got.beganHoursAgo = r.failure ? Math.round(((Date.now() - Date.parse(r.failure.beganAt)) / 3_600_000) * 10) / 10 : null;
       got.finding = r.verdict?.finding ?? null;
@@ -248,7 +248,7 @@ ${baseline ? "Where a score changed since the baseline run (before any rule chan
 |---|${cols.map(() => "---").join("|")}|
 ${Object.keys(LABELS).map((k) => `| ${LABELS[k]} | ${cols.map((c) => cell(c, k)).join(" | ")} |`).join("\n")}
 
-"Abstained" means \`classify_failure\` answered \`unknown\` for the side: no outside upstream host, no rate limit and no deploy lead to go on. It is counted apart from wrong answers. "n/a": no incident in that set is scored on that metric. The four \`correlate_metrics\` rows score incidents with \`"kind": "correlate"\`: the verdict must match exactly (\`platform (deploy lead)\`, \`platform\`, \`customer\` or \`unknown\`), and the failure's start must fall in the range the incident states.
+"Abstained" means \`classify_failure\` answered \`unknown\` for the side: no outside upstream host, no rate limit and no deploy lead to go on. It is counted apart from wrong answers. "n/a": no incident in that set is scored on that metric. The four \`correlate_metrics\` rows score incidents with \`"kind": "correlate"\`: the verdict must match exactly (\`platform (deploy lead)\`, \`platform\`, \`customer\` or \`unknown\`), and the failure's start must fall in the range the incident states. "Owner of the new stack trace" is the owner of the first stack that is new since the failure began or, since the fixes, a known one whose rate jumped (\`rateJumped\`).
 
 ${baseline ? `## Changed since the baseline\n\n${changes.length ? changes.join("\n") : "Nothing."}\n\n` : ""}## Every incident
 

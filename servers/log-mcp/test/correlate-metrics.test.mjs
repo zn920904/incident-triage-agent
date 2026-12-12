@@ -124,6 +124,35 @@ test("verdict: without a new stack, the upstream host, latency and deploys decid
   assert.match(verdict({ ...base, onsetAt: undefined }).finding, /No failure/);
 });
 
+test("verdict: a known exception whose rate jumped counts as what changed; one that did not stays a known error", () => {
+  const spiking = { ...stack("payments-api", 120), rateJumped: true, countSinceFailureBegan: 30 };
+  const v = verdict({ ...base, stacks: [spiking], lead: deploy("payments-api", 50) });
+  assert.equal(v.likelySide, "platform (deploy lead)");
+  assert.match(v.reasons[0], /jumped to 30 times since the failure began, in payments-api's own code/);
+  assert.ok(v.reasons.some((r) => /its rate jumped, so it counts as what changed/.test(r)));
+  assert.ok(!v.reasons.some((r) => /a known error, not what changed/.test(r)));
+});
+
+test("verdict: the reporting tenant's own-endpoint failures are its side, even next to a platform exception elsewhere", () => {
+  const elsewhere = { ...stack("payments-api", 47), tenants: [{ tenantId: "tenant-b", count: 4 }, { tenantId: "tenant-c", count: 4 }] };
+  const focus = { tenantId: "tenant-a", failuresSince: 30, outsideSince: 30, outsideHosts: ["hooks.acme.example"] };
+  const v = verdict({ ...base, stacks: [elsewhere], lead: deploy("payments-api", 50), focus });
+  assert.equal(v.likelySide, "customer");
+  assert.match(v.finding, /Client side for tenant-a/);
+  assert.ok(v.reasons.some((r) => /Separate finding: com\.example\.X in payments-api's code affects tenant-b, tenant-c, not tenant-a; payments-api v2\.3 was deployed/.test(r)));
+  // the focus tenant has the new exception too: the platform's
+  const inFocus = { ...elsewhere, tenants: [...elsewhere.tenants, { tenantId: "tenant-a", count: 2 }] };
+  assert.equal(verdict({ ...base, stacks: [inFocus], lead: deploy("payments-api", 50), focus }).likelySide, "platform (deploy lead)");
+  // most of its failures inside the platform: not its side
+  assert.equal(verdict({ ...base, stacks: [elsewhere], focus: { ...focus, outsideSince: 10 } }).likelySide, "platform");
+});
+
+test("verdict: a failure that began as a slowdown says so, and names no deploy after the slowdown", () => {
+  const v = verdict({ ...base, stacks: [stack("payments-api", 5)], onsetAt: at(10), beganAsSlowdown: { slowSince: at(10), failingSince: at(5) } });
+  assert.equal(v.likelySide, "platform"); // no lead passed: the deploy came after the slowdown began
+  assert.match(v.reasons[1] ?? v.reasons[0], /began as a slowdown/);
+});
+
 let dir, logFile, metricsFile, auditFile, deploys, tenants;
 before(() => {
   dir = mkdtempSync(join(tmpdir(), "log-mcp-correlate-"));

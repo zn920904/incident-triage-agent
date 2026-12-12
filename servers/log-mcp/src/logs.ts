@@ -381,20 +381,32 @@ export class LogService {
   // the first 5xx after a time happened, and the upstream hosts the failures went to. Reads each known tenant's logs
   // separately (every query stays tenant-scoped) and returns code and counts. The exception message, which may carry
   // a tenant's data, is returned only for the focus tenant's own records, never across tenants.
-  async serviceFailures(service: string, window: Window, opts: { focusTenant?: string; firstAfter?: Date; sourceName?: string } = {}) {
+  // With slowAtMs it also finds the first request at least that slow after firstAfter (a failure that began as a
+  // slowdown). For each stack group it counts the records since firstAfter (to see a known exception's rate jump),
+  // and for the focus tenant it counts its own 5xx since firstAfter and how many went to hosts outside the platform.
+  async serviceFailures(service: string, window: Window, opts: { focusTenant?: string; firstAfter?: Date; slowAtMs?: number; sourceName?: string } = {}) {
     if (opts.focusTenant) this.requireTenant(opts.focusTenant);
     const source = this.pick(opts.sourceName);
-    type StackGroup = { fingerprint: string; exception: string; owner?: string; frames: string[]; count: number; tenants: Map<string, number>; firstSeen: string; lastSeen: string; message?: string };
+    type StackGroup = { fingerprint: string; exception: string; owner?: string; frames: string[]; count: number; countSince: number; tenants: Map<string, number>; firstSeen: string; lastSeen: string; message?: string };
     const groups = new Map<string, StackGroup>();
     const upstreams = new Map<string, { count: number; outside: boolean }>();
     let failures = 0;
     let withStack = 0;
     let firstAfter: string | undefined;
+    let firstSlowAfter: string | undefined;
+    const after = opts.firstAfter?.getTime();
+    const focus = { failures: 0, outside: 0, hosts: new Set<string>() };
     for (const t of this.tenants) {
       const rows = await source.query({ tenantId: t.id, service, from: window.from, to: window.to }); // newest first
       for (const r of rows) {
+        const since = after !== undefined && Date.parse(r.timestamp) >= after;
+        if (since && opts.slowAtMs !== undefined && typeof r.status === "number" && (r.latencyMs ?? 0) >= opts.slowAtMs && (!firstSlowAfter || r.timestamp < firstSlowAfter)) firstSlowAfter = r.timestamp;
         if ((r.status ?? 0) < 500) continue;
         failures++;
+        if (since && t.id === opts.focusTenant) {
+          focus.failures++;
+          if (r.upstream && !isPlatformHost(r.upstream)) { focus.outside++; focus.hosts.add(r.upstream); }
+        }
         if (opts.firstAfter && Date.parse(r.timestamp) >= opts.firstAfter.getTime() && (!firstAfter || r.timestamp < firstAfter)) firstAfter = r.timestamp;
         if (r.upstream) {
           const u = upstreams.get(r.upstream) ?? { count: 0, outside: !isPlatformHost(r.upstream) };
@@ -405,8 +417,9 @@ export class LogService {
         if (!parsed) continue;
         withStack++;
         const fp = fingerprint(parsed);
-        const g: StackGroup = groups.get(fp) ?? { fingerprint: fp, exception: parsed.exception, owner: owner(parsed), frames: keyFrames(parsed).map((f) => `${f.className}.${f.method}(${f.location})`), count: 0, tenants: new Map(), firstSeen: r.timestamp, lastSeen: r.timestamp };
+        const g: StackGroup = groups.get(fp) ?? { fingerprint: fp, exception: parsed.exception, owner: owner(parsed), frames: keyFrames(parsed).map((f) => `${f.className}.${f.method}(${f.location})`), count: 0, countSince: 0, tenants: new Map(), firstSeen: r.timestamp, lastSeen: r.timestamp };
         g.count++;
+        if (since) g.countSince++;
         g.tenants.set(t.id, (g.tenants.get(t.id) ?? 0) + 1);
         if (r.timestamp < g.firstSeen) g.firstSeen = r.timestamp;
         if (r.timestamp > g.lastSeen) g.lastSeen = r.timestamp;
@@ -420,6 +433,8 @@ export class LogService {
       failures,
       withStack,
       ...(firstAfter ? { firstFailureAfter: firstAfter } : {}),
+      ...(firstSlowAfter ? { firstSlowAfter } : {}),
+      ...(opts.focusTenant ? { focus: { tenantId: opts.focusTenant, failuresSince: focus.failures, outsideSince: focus.outside, outsideHosts: [...focus.hosts].sort() } } : {}),
       upstreams: [...upstreams].map(([host, u]) => ({ host, outside: u.outside, count: u.count })).sort((a, b) => b.count - a.count),
       stacks: [...groups.values()].sort((a, b) => b.count - a.count).map((g) => ({
         fingerprint: g.fingerprint,
@@ -427,6 +442,7 @@ export class LogService {
         ...(g.owner ? { codeOwner: g.owner } : { codeOwner: "library code only" }),
         topFrames: g.frames,
         count: g.count,
+        ...(after !== undefined ? { countSinceFailureBegan: g.countSince } : {}),
         tenants: [...g.tenants].map(([tenantId, count]) => ({ tenantId, count })),
         firstSeen: g.firstSeen,
         lastSeen: g.lastSeen,

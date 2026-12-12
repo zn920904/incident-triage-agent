@@ -10,10 +10,10 @@
       "runbook": 19,
       "priority": 20,
       "parity": 30,
-      "correlateSide": 8,
-      "stackOwner": 9,
+      "correlateSide": 10,
+      "stackOwner": 10,
       "affected": 10,
-      "onset": 8
+      "onset": 10
     },
     "max": {
       "sideWrong": 0,

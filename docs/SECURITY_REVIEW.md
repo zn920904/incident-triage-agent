@@ -228,7 +228,8 @@ Not covered: Prometheus has no authentication (acceptable only because the port 
 |---|---|
 | Each tenant's logs are read with its own tenant-scoped query; the answer holds code (exception class, frames), counts and hosts | `LogService.serviceFailures` |
 | Exception messages are returned only for the focus tenant's own records, masked | same |
-| A stack decides only if it is new since the failure began; one seen before is reported as a known error | `verdict` in `servers/log-mcp/src/correlate.ts` |
+| A stack decides only if it is new since the failure began, or known with a rate at least 5× higher since; any other known stack is reported as a known error | `verdict`, `correlateMetrics` in `servers/log-mcp/src/correlate.ts` |
+| The reporting tenant is not blamed for a platform exception it does not have: if its failures go mostly to its own outside host and no changed stack is in its records, its verdict is the customer's side, with the platform exception as a separate finding | `verdict` |
 | The service whose code threw comes from the top platform frame; a library-only trace decides nothing | `owner` in `stack.ts`, `verdict` |
 | A deploy is a lead only if it finished in the 24 hours before the failure began; the verdict says "a lead, not proof" | `DeployHistory.leadFor`, `verdict` |
 | 5xx and latency onsets are found apart, so a slow backlog does not move a failure's start | `findOnset` |
@@ -245,6 +246,11 @@ Not covered: Prometheus has no authentication (acceptable only because the port 
 | The outside-host rule | 3 tests fail, including INC-7 end to end |
 | Merging nearby bad hours (gap rule) | 5 tests fail, including INC-5 and INC-7 end to end |
 | Keeping 5xx and latency apart | 4 tests fail, including INC-7: tenant-d's backlog would move the start of tenant-a's 502s |
+| The same-tenants condition on merging a slowdown into the 5xx period | the INC-7 test fails for the same reason |
+| Merging a slowdown in the same tenants (benchmark `m05`) | the regression gate fails: a deploy after the slowdown began is named as a lead |
+| A known exception's rate jump (`m06`) | the regression gate fails |
+| The reporting tenant's own-endpoint rule (`m07`) | a verdict test and the regression gate fail: tenant-a would be told a platform exception it does not have is its cause |
+| At least 3 failures for a 5xx period (`m09`) | the regression gate fails: one stray error becomes a failure period |
 | `stackTrace` in the Elasticsearch mapping | "every field the log generator writes is in the mapping …" fails |
 
 ## Request correlation and failure classification
@@ -279,4 +285,4 @@ Every read has a size limit set in the schema, so one call cannot return an unbo
 
 ## Test counts after this review
 
-Log-MCP 93, Docs-MCP 34, Jira-MCP 38, Email-MCP 27, orchestrator 14, repo scripts 19 (installer 10, Elasticsearch seed 6, Prometheus seed 3): 225 in total. `npm run test:live` in Log-MCP adds 5 checks against a running Elasticsearch, and `npm run test:live:prometheus` 4 against a running Prometheus.
+Log-MCP 96, Docs-MCP 34, Jira-MCP 38, Email-MCP 27, orchestrator 14, repo scripts 19 (installer 10, Elasticsearch seed 6, Prometheus seed 3): 228 in total. `npm run test:live` in Log-MCP adds 5 checks against a running Elasticsearch, and `npm run test:live:prometheus` 4 against a running Prometheus.

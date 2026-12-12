@@ -18,6 +18,9 @@ export const ONGOING_STEPS = 3; // still going if the last bad step is within th
 export const AFFECTED_MIN = 3; // a tenant counts as affected with at least 3 5xx since the failure began
 export const CLIENT_4XX_SHARE = 5; // percent of requests rejected with 4xx in the last 24 h that counts as client errors
 export const CLIENT_4XX_MIN = 5;
+export const MIN_FAILURES = 3; // a 5xx period with fewer failures than this is background noise, not a failure
+export const RATE_JUMP = 5; // a known exception counts as changed when its hourly rate since the start is 5x its rate before ...
+export const RATE_JUMP_MIN = 3; // ... and it occurred at least 3 times since
 
 const median = (xs: number[]) => { const s = [...xs].sort((a, b) => a - b); return s.length ? s[Math.floor((s.length - 1) / 2)] : null; };
 const pct = (part: number, whole: number) => (whole ? Math.round((1000 * part) / whole) / 10 : 0);
@@ -47,7 +50,12 @@ export function findOnset(points: MetricPoint[], kind: "5xx" | "latency"): Onset
   return { kind, index: bad[k], last, ongoing: last >= points.length - ONGOING_STEPS, badSteps: bad.length - k };
 }
 
-export interface StackGroup { fingerprint: string; exception: string; codeOwner: string; firstSeen: string; count: number }
+export interface StackGroup {
+  fingerprint: string; exception: string; codeOwner: string; firstSeen: string; count: number;
+  rateJumped?: boolean; // seen before the failure began, but much more often since
+  countSinceFailureBegan?: number;
+  tenants?: { tenantId: string; count: number }[];
+}
 export interface VerdictInput {
   service: string;
   onsetAt?: string; // when the failure began; absent when the metrics show no bad period
@@ -58,6 +66,8 @@ export interface VerdictInput {
   ownerLeads: Record<string, DeployRecord | undefined>; // deploys of other services whose code threw
   last24h: { requests: number; errors4xx: number };
   backgroundStacks: number; // 5xx with a stack when there is no bad period
+  focus?: { tenantId: string; failuresSince: number; outsideSince: number; outsideHosts: string[] }; // the reporting tenant
+  beganAsSlowdown?: { slowSince: string; failingSince: string }; // the failure began as a slowdown, 5xx came later
 }
 export type LikelySide = "platform (deploy lead)" | "platform" | "customer" | "unknown";
 export interface Verdict { likelySide: LikelySide; finding: string; reasons: string[] }
@@ -76,15 +86,30 @@ export function verdict(v: VerdictInput): Verdict {
   }
   const began = Date.parse(v.onsetAt);
   const isNew = (s: StackGroup) => Date.parse(s.firstSeen) >= began - HOUR; // first seen in the onset hour or later
-  const fresh = v.stacks.filter(isNew);
-  const known = v.stacks.filter((s) => !isNew(s));
+  // what changed: a stack first seen since the failure began, or a known one whose rate jumped
+  const fresh = v.stacks.filter((s) => isNew(s) || s.rateJumped);
+  const known = v.stacks.filter((s) => !isNew(s) && !s.rateJumped);
   const reasons: string[] = [];
+  if (v.beganAsSlowdown) reasons.push(`It began as a slowdown at ${v.beganAsSlowdown.slowSince}, in the same tenants that fail; 5xx followed from ${v.beganAsSlowdown.failingSince}. A deploy between the two is not a lead.`);
   if (known.length) reasons.push(`${known.map((s) => s.exception).join(", ")} was already seen before the failure began (since ${known[0].firstSeen}): a known error, not what changed.`);
+  for (const s of fresh.filter((x) => x.rateJumped)) reasons.push(`${s.exception} was seen before (since ${s.firstSeen}), but ${s.countSinceFailureBegan} times since the failure began: its rate jumped, so it counts as what changed.`);
+  // the reporting tenant's own failures go to its own endpoint, and none of the changed stacks is in its records:
+  // its problem is on its side, whatever the platform has elsewhere
+  const f = v.focus;
+  if (f && f.failuresSince > 0 && f.outsideSince * 2 >= f.failuresSince && !fresh.some((s) => s.tenants?.some((t) => t.tenantId === f.tenantId))) {
+    reasons.unshift(`${f.tenantId}'s failures went to ${f.outsideHosts.join(", ")}, outside the platform, with no stack trace: the platform handled them.`);
+    if (fresh.length) {
+      const s = fresh[0];
+      const others = (s.tenants ?? []).map((t) => t.tenantId).join(", ");
+      reasons.push(`Separate finding: ${s.exception} in ${s.codeOwner}'s code affects ${others || "other tenants"}, not ${f.tenantId}${v.lead ? `; ${deployed(v.lead)}, a lead for that one` : ""}.`);
+    }
+    return { likelySide: "customer", finding: `Client side for ${f.tenantId}: ${v.service} fails against its own endpoint outside the platform.`, reasons };
+  }
   const own = fresh.filter((s) => s.codeOwner === v.service);
   const other = fresh.filter((s) => s.codeOwner !== v.service && s.codeOwner !== "library code only");
   if (own.length) {
     const s = own[0];
-    reasons.unshift(`${s.exception} (${s.count} times, fingerprint ${s.fingerprint}) first appeared at ${s.firstSeen}, in ${v.service}'s own code.`);
+    reasons.unshift(s.rateJumped ? `${s.exception} (fingerprint ${s.fingerprint}) jumped to ${s.countSinceFailureBegan} times since the failure began, in ${v.service}'s own code.` : `${s.exception} (${s.count} times, fingerprint ${s.fingerprint}) first appeared at ${s.firstSeen}, in ${v.service}'s own code.`);
     if (v.lead) reasons.push(`${deployed(v.lead)}, before the failure began: a lead, not proof.`);
     return { likelySide: v.lead ? "platform (deploy lead)" : "platform", finding: v.lead ? `Platform regression in ${v.service}: a new exception in its code since ${v.lead.version}.` : `Platform fault in ${v.service}: a new exception in its code, with no deploy of ${v.service} shortly before.`, reasons };
   }
@@ -121,15 +146,37 @@ export async function correlateMetrics(
   const whole = await deps.metrics.series({ service: p.service, window, step: "1h", source: p.metricSource, tenantId: undefined });
   if (p.tenantId) await deps.metrics.series({ service: p.service, tenantId: p.tenantId, window, step: "1h", source: p.metricSource }); // checks the tenant
   const points = whole.points;
-  // failing requests decide when the failure began; a latency rise alone is used only when there are no 5xx
-  const errorOnset = findOnset(points, "5xx");
+  const perTenant = new Map<string, MetricPoint[]>();
+  for (const t of deps.logs.tenants) perTenant.set(t.id, (await deps.metrics.series({ service: p.service, tenantId: t.id, window, step: "1h", source: p.metricSource })).points);
+  const { slowAt } = slowThreshold(points);
+  // failing requests decide when the failure began; a 5xx period with fewer than MIN_FAILURES failures is noise
+  let errorOnset = findOnset(points, "5xx");
+  if (errorOnset && points.slice(errorOnset.index).reduce((n, x) => n + x.errors5xx, 0) < MIN_FAILURES) errorOnset = undefined;
   const slowOnset = findOnset(points, "latency");
-  const onset = errorOnset ?? slowOnset;
+  // a slowdown that ran into the 5xx period, in the same tenants, is the same failure's first stage
+  let slowFirst = false;
+  if (errorOnset && slowOnset && slowOnset.index < errorOnset.index && slowOnset.last >= errorOnset.index - GAP_STEPS) {
+    const slowTenants = [...perTenant].filter(([, xs]) => xs.slice(slowOnset.index, errorOnset!.index).some((x) => (x.p95LatencyMs ?? 0) >= slowAt)).map(([id]) => id);
+    const failingTenants = [...perTenant].filter(([, xs]) => xs.slice(errorOnset!.index).some((x) => x.errors5xx > 0)).map(([id]) => id);
+    slowFirst = slowTenants.some((id) => failingTenants.includes(id));
+  }
+  const onset = slowFirst ? { ...errorOnset!, index: slowOnset!.index, badSteps: errorOnset!.last - slowOnset!.index + 1 } : errorOnset ?? slowOnset;
   const onsetStep = onset ? new Date(points[onset.index].t) : undefined;
-  const failures = await deps.logs.serviceFailures(p.service, window, { focusTenant: p.tenantId, firstAfter: onsetStep, sourceName: p.logSource });
-  // the first 5xx inside the onset hour is the precise start; a latency-only onset keeps the hour
-  const firstFailure = failures.firstFailureAfter && onsetStep && Date.parse(failures.firstFailureAfter) < onsetStep.getTime() + HOUR ? failures.firstFailureAfter : undefined;
+  const failures = await deps.logs.serviceFailures(p.service, window, { focusTenant: p.tenantId, firstAfter: onsetStep, slowAtMs: Number.isFinite(slowAt) ? slowAt : undefined, sourceName: p.logSource });
+  // the precise start: the first 5xx in the onset hour, or the first slow request when it began as a slowdown
+  const inHour = (t?: string) => (t && onsetStep && Date.parse(t) < onsetStep.getTime() + HOUR ? t : undefined);
+  const slowStart = slowFirst || onset?.kind === "latency" ? inHour(failures.firstSlowAfter) : undefined;
+  const firstFailure = slowFirst || onset?.kind === "latency" ? slowStart : inHour(failures.firstFailureAfter);
   const onsetAt = onsetStep ? (firstFailure ?? onsetStep.toISOString()) : undefined;
+  // a known exception whose rate jumped since the start counts as changed
+  const stacks = failures.stacks.map((st) => {
+    if (!onsetAt || Date.parse(st.firstSeen) >= Date.parse(onsetAt) - HOUR) return st;
+    const since = st.countSinceFailureBegan ?? 0;
+    const hoursSince = Math.max((to.getTime() - Date.parse(onsetAt)) / HOUR, 1);
+    const hoursBefore = Math.max((Date.parse(onsetAt) - window.from.getTime()) / HOUR, 1);
+    const jumped = since >= RATE_JUMP_MIN && since / hoursSince >= RATE_JUMP * ((st.count - since) / hoursBefore);
+    return jumped ? { ...st, rateJumped: true } : st;
+  });
 
   const sum = (xs: MetricPoint[]) => {
     const requests = xs.reduce((n, x) => n + x.requests, 0);
@@ -141,14 +188,13 @@ export async function correlateMetrics(
 
   const affectedTenants = [];
   if (onset) {
-    for (const t of deps.logs.tenants) {
-      const own = (await deps.metrics.series({ service: p.service, tenantId: t.id, window, step: "1h", source: p.metricSource })).points.slice(onset.index);
-      const s = sum(own);
-      if (s.errors5xx >= AFFECTED_MIN) affectedTenants.push({ tenantId: t.id, errors5xx: s.errors5xx, errorRate5xx: s.errorRate5xx });
+    for (const [tenantId, xs] of perTenant) {
+      const s = sum(xs.slice(onset.index));
+      if (s.errors5xx >= AFFECTED_MIN) affectedTenants.push({ tenantId, errors5xx: s.errors5xx, errorRate5xx: s.errorRate5xx });
     }
   }
   const lead = onsetAt ? deps.deploys.leadFor(p.service, new Date(onsetAt)) : undefined;
-  const owners = [...new Set(failures.stacks.map((s) => s.codeOwner).filter((o) => o !== p.service && o !== "library code only"))];
+  const owners = [...new Set(stacks.map((s) => s.codeOwner).filter((o) => o !== p.service && o !== "library code only"))];
   const ownerLeads = Object.fromEntries(owners.map((o) => [o, onsetAt ? deps.deploys.leadFor(o, new Date(onsetAt)) : undefined]));
   const otherDeploys = onsetAt
     ? deps.deploys.list({ from: new Date(Date.parse(onsetAt) - 24 * HOUR), to: new Date(onsetAt) }).deploys.filter((d) => d.service !== p.service)
@@ -157,13 +203,15 @@ export async function correlateMetrics(
   const v = verdict({
     service: p.service,
     onsetAt,
-    stacks: failures.stacks,
+    stacks,
     failuresAfter: after.reduce((n, x) => n + x.errors5xx, 0),
     upstreams: failures.upstreams,
     lead,
     ownerLeads,
     last24h: { requests: last24.reduce((n, x) => n + x.requests, 0), errors4xx: last24.reduce((n, x) => n + x.errors4xx, 0) },
     backgroundStacks: onset ? 0 : failures.withStack,
+    ...(failures.focus ? { focus: failures.focus } : {}),
+    ...(slowFirst && onsetAt ? { beganAsSlowdown: { slowSince: onsetAt, failingSince: inHour(failures.firstFailureAfter) ?? points[errorOnset!.index].t } } : {}),
   });
   if (onset) {
     const b = sum(before);
@@ -181,18 +229,19 @@ export async function correlateMetrics(
         failure: {
           kind: onset.kind,
           beganAt: onsetAt,
-          ...(firstFailure ? {} : { beganNote: "from the metrics only (the hour); no 5xx in that hour" }),
+          ...(slowFirst ? { beganAsSlowdown: true, failingSince: points[errorOnset!.index].t } : {}),
+          ...(firstFailure ? {} : { beganNote: "from the metrics only (the hour)" }),
           ongoing: onset.ongoing,
           lastBadHour: points[onset.last].t,
           badHours: onset.badSteps,
           before: { from: before[0]?.t, ...sum(before) },
           since: sum(after),
-          ...(errorOnset && slowOnset && slowOnset.index !== errorOnset.index ? { latencyRoseAt: points[slowOnset.index].t, latencyNote: "latency rose at a different time from the 5xx: possibly a separate problem in the same service" } : {}),
+          ...(!slowFirst && errorOnset && slowOnset && slowOnset.index !== errorOnset.index ? { latencyRoseAt: points[slowOnset.index].t, latencyNote: "latency rose at a different time from the 5xx: possibly a separate problem in the same service" } : {}),
         },
         affectedTenants,
       }
       : {}),
-    stacks: failures.stacks.map((s) => ({ ...s, ...(onsetAt ? { newSinceFailureBegan: Date.parse(s.firstSeen) >= Date.parse(onsetAt) - HOUR } : {}) })),
+    stacks: stacks.map((s) => ({ ...s, ...(onsetAt ? { newSinceFailureBegan: Date.parse(s.firstSeen) >= Date.parse(onsetAt) - HOUR } : {}) })),
     ...(failures.upstreams.length ? { upstreams: failures.upstreams.slice(0, 5) } : {}),
     ...(lead ? { deployLead: { service: lead.service, version: lead.version, previousVersion: lead.previousVersion, deployedAt: lead.timestamp, minutesBeforeFailure: Math.round((Date.parse(onsetAt!) - Date.parse(lead.timestamp)) / 60_000), summary: lead.summary } } : {}),
     ...(otherDeploys.length ? { otherDeploysIn24hBefore: otherDeploys.map((d) => ({ service: d.service, version: d.version, at: d.at, status: d.status })) } : {}),

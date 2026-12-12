@@ -50,7 +50,7 @@ Done in 13 tool calls. Jira key: INC-7. Nothing was sent.
 | `npm run demo:platform` | A platform-wide incident: payments-api 500 in every tenant; comments on the existing payments bug instead of filing a new one |
 | `npm run demo:oci` | The same triage reading the OCI Logging mock; each log result shows the LQL that ran |
 | `npm run demo:elk` | The same triage reading Elasticsearch; needs Docker and the one-time setup in [Elasticsearch (optional)](#elasticsearch-optional) |
-| `npm run test:all` | Every test suite: 225 tests, about 25 s |
+| `npm run test:all` | Every test suite: 228 tests, about 25 s |
 | `npm run eval` | The benchmark: 40 incidents (30 main, 9 holdout, 1 regression), scored against expected answers ([results](eval/RESULTS.md)); add `-- --check` to fail on any regression, as CI does |
 | `npm run install-clients` | Add the four servers to Claude Desktop, Claude Code, Cursor and VS Code (dry run first; see [Installing into MCP clients](#installing-into-mcp-clients)) |
 
@@ -144,13 +144,13 @@ All logs and tenants are synthetic. No real customer data is used. The simulated
 
 | What | Result | How to reproduce |
 |---|---|---|
-| Automated tests | **225 passing** across 6 suites: log-mcp 93, docs-mcp 34, jira-mcp 38, email-mcp 27, orchestrator 14, repo scripts 19. Unit, integration and stdio end-to-end tests, a stdout protocol check per server, and query-parity tests that compare every log and metric backend with the file it reads | `npm run test:all` |
+| Automated tests | **228 passing** across 6 suites: log-mcp 96, docs-mcp 34, jira-mcp 38, email-mcp 27, orchestrator 14, repo scripts 19. Unit, integration and stdio end-to-end tests, a stdout protocol check per server, and query-parity tests that compare every log and metric backend with the file it reads | `npm run test:all` |
 | Live Elasticsearch | 5 checks: same records and summaries as the file for every tenant, the reader's limits, PII fields not searchable | `npm run test:live` in `servers/log-mcp` (needs Docker) |
 | Live Prometheus | 4 checks: same services and time range as the file; the same series for every service, tenant scope and step (and a window that ends inside a step); the same `correlate_metrics` verdicts; no admin, remote-write or lifecycle API | `npm run test:live:prometheus` in `servers/log-mcp` (needs Docker) |
 | Scripted triage | Single-tenant (webhooks 502): single-tenant, outage, runbook `webhook-502-bad-gateway`, Highest bug, draft to the on-call lead, 13 tool calls. Platform-wide (payments 500): all 4 tenants, degraded, comment on the existing bug, 12 tool calls. About 1 s each. The same verdict from the file, the OCI Logging mock and Elasticsearch | `npm run demo`, `npm run demo:platform`, `npm run demo:oci`, `npm run demo:elk` |
 | Claude Desktop | 8 scenarios with real Jira Cloud: two incidents, a question that is not an incident, an internal overview, a repeat complaint, learnings, request tracing with classification, and platform-or-customer from metrics, stack traces and deploys | [DESKTOP_RESULTS.md](orchestrator/DESKTOP_RESULTS.md) |
 | Security | Each safeguard was removed once to show which test fails without it | [SECURITY_REVIEW.md](docs/SECURITY_REVIEW.md) |
-| CI | Every push and pull request: install from lock files, shared-file check, all 225 tests, and the benchmark with a regression gate; no secrets or Docker needed | [.github/workflows/ci.yml](.github/workflows/ci.yml) |
+| CI | Every push and pull request: install from lock files, shared-file check, all 228 tests, and the benchmark with a regression gate; no secrets or Docker needed | [.github/workflows/ci.yml](.github/workflows/ci.yml) |
 
 ### Benchmark
 
@@ -175,14 +175,23 @@ The first run's misses led to five rule changes (noise thresholds and separate c
 
 Fourteen more incidents score `correlate_metrics` ([eval/incidents/](eval/incidents/) `m01`–`m10`, holdout `h06`–`h09`): its verdict (`platform (deploy lead)`, `platform`, `customer` or `unknown`, exact match), the service whose code threw the new exception, the tenants with at least 3 5xx, and whether the failure's start falls in the stated range. The holdout incidents were committed first; then the main set was written with traps aimed at the rules' known weak spots, and run once before any rule changed.
 
-| Metric | Main set (10), first run | Holdout (4), first run |
+| Metric | Main set (10): before → after | Holdout (4): before → after |
 |---|---|---|
-| Verdict | 8/10 | 4/4 |
-| Owner of the new stack trace | 9/10 | 4/4 |
-| Affected tenants | 10/10 | 4/4 |
-| When the failure began | 8/10 | 4/4 |
+| Verdict | 8 → 10 | 4 → 4 |
+| Owner of the stack the verdict rests on | 9 → 10 | 4 → 4 |
+| Affected tenants | 10 → 10 | 4 → 4 |
+| When the failure began | 8 → 10 | 4 → 4 |
 
-The five misses are four traps: a slowdown that began before a deploy, with 500s only after it (the rule dates the failure from the first 5xx, so the later deploy looks like a lead); a known exception whose rate jumped after a deploy (only new fingerprints count); one tenant's own-endpoint failure next to a new platform exception in the other tenants (the verdict does not depend on which tenant asked); and a single stray error about once a day (counted as a failure period).
+The five misses of the first run were four traps, each fixed by one rule change:
+
+| Trap | Why the first rules missed it | Change |
+|---|---|---|
+| A slowdown, then a deploy, then 500s (`m05`) | the failure was dated from the first 5xx, so the later deploy looked like a lead | a slowdown that runs into the 5xx period, in the same tenants, is the failure's first stage: it dates the failure, and the first slow request makes it precise |
+| A known exception jumps after a deploy (`m06`) | only new fingerprints counted | a known exception whose hourly rate since the start is at least 5× its rate before, and at least 3 times, counts as what changed |
+| One tenant's own-endpoint failure beside a new platform exception in the others (`m07`) | the verdict did not depend on which tenant asked | when the reporting tenant's failures go mostly to its own outside host and none of the changed stacks is in its records, its verdict is the customer's side; the platform exception is listed as a separate finding |
+| A stray error about once a day (`m09`) | a single 5xx made a failure period | a 5xx period with fewer than 3 failures is noise |
+
+The holdout stayed 4/4 after the changes. The "same tenants" condition was added because without it the change for `m05` merged tenant-d's delivery backlog into tenant-a's 502s in the sample data (a unit test catches that). Removing any of the four changes fails the regression gate.
 
 **Regression gate.** CI runs `npm run eval -- --check`, which fails if any score drops below its floor in [eval/gate.json](eval/gate.json) (each floor is the current score). Removing each fix in turn showed one gap: no incident needed the noise threshold on its own, because the stray errors in the noise traps also went to outside hosts. A regression incident ([eval/regression/](eval/regression/)) now covers it: two stray errors through the same internal host as the real failure. Limits: the incidents are synthetic and were written by the author of the rules; the benchmark measures the rules, not Claude's judgement.
 
