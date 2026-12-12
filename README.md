@@ -1,14 +1,14 @@
 # Incident Triage Agent
 
-An AI-powered B2B technical support and incident triage agent built on the **Model Context Protocol (MCP)**. Claude uses four MCP servers to investigate API and webhook failures, such as `502 Bad Gateway` and TLS/SSL handshake errors. The agent:
+An AI-powered B2B technical support and incident triage agent built on the **Model Context Protocol (MCP)**. Claude uses four MCP servers to investigate API and webhook failures, such as webhook `502 Bad Gateway`, gateway timeouts and payment-provider timeouts. The agent:
 
-- searches logs across two backends
-- decides whether the failure is a **client-side error** or a **platform regression**
+- searches logs in Elasticsearch or an OCI Logging mock, and follows one request across services
+- decides whether a failure is more likely **customer-side** or a **platform regression**, and shows the evidence
 - finds the matching runbook
-- files an SLA-prioritized Jira bug
-- drafts a customer reply that is only sent after a human approves it
+- files or updates an SLA-prioritized Jira bug, only after a person approves the preview
+- drafts a customer reply that is only sent after a person approves it
 
-> **Status:** in progress. The structure below is the target design and is updated as each part lands.
+All tenants, logs and contacts are synthetic; Jira is a real Jira Cloud project (or an in-memory mock for the demo).
 
 ---
 
@@ -18,12 +18,47 @@ L1/L2 support engineers spend most of an incident switching between log search, 
 
 ---
 
+## Quick start
+
+Node 22+ and npm. No Docker, no Jira account: the demo runs Jira in mock mode and reads the generated log file.
+
+```bash
+npm run setup   # install and build the four servers and the orchestrator, generate 7 days of sample logs
+npm run demo    # triage tenant-a's webhook 502s: logs → runbook → Jira bug (mock) → customer draft
+```
+
+`npm run demo` starts the four servers over stdio, as Claude Desktop would, and prints every tool call. It ends like this:
+
+```
+Classification: {"scope":"single-tenant","tier":"enterprise","signature":{"service":"webhooks","status":502,...},"impact":"outage",...}
+  Only tenant-a shows these errors: likely client-side or tenant configuration. Confirm with the runbook before blaming the customer.
+[5] docs-mcp / search_docs  {"query":"webhooks 502","limit":3}
+...
+[9] jira-mcp / create_bug  ...  -> This bug has NOT been created. Preview: ... priority: Highest (sla-policy (enterprise × outage)) ...
+[10] jira-mcp / create_bug  ... -> { "mode": "mock", "created": { "key": "INC-7", ... "priority": "Highest" ... } }
+--- Draft for human review ---
+To: Priya Shah <oncall@tenant-a.example>
+Subject: [INC-7] We are investigating your reported issue
+...
+Done in 13 tool calls. Jira key: INC-7. Nothing was sent.
+```
+
+| Command | What it does |
+|---|---|
+| `npm run demo:platform` | A platform-wide incident: payments-api 500 in every tenant; comments on the existing payments bug instead of filing a new one |
+| `npm run test:all` | Every test suite: 181 tests, about 25 s |
+| `npm run install-clients` | Add the four servers to Claude Desktop, Claude Code, Cursor and VS Code (dry run first; see [Installing into MCP clients](#installing-into-mcp-clients)) |
+
+Elasticsearch, real Jira Cloud and the Claude Desktop agent are optional: see [Setup](#setup).
+
+---
+
 ## Architecture
 
 ```mermaid
 flowchart TB
     Eng["Support engineer"] --> Host["MCP Host: Claude Desktop / custom client"]
-    Host <-->|"MCP (stdio → Streamable HTTP)"| Log["Log-MCP"]
+    Host <-->|"MCP: stdio or Streamable HTTP"| Log["Log-MCP"]
     Host <-->|MCP| Jira["Jira-MCP"]
     Host <-->|MCP| Docs["Docs-MCP"]
     Host <-->|MCP| Email["Email-MCP"]
@@ -31,6 +66,7 @@ flowchart TB
     Log --> Router{"Source router"}
     Router --> ELK[("Elasticsearch<br/>local Docker")]
     Router --> OCI[("OCI Logging (LQL)<br/>mock adapter")]
+    Router --> File[("JSONL file<br/>local default")]
     Jira --> JiraCloud[("Jira Cloud<br/>free plan, REST API")]
     Docs --> Runbooks[("Runbooks<br/>Markdown")]
     Email --> Outbox[("Mock outbox<br/>sent-emails.jsonl")]
@@ -38,15 +74,15 @@ flowchart TB
 
 ### Triage workflow
 
-1. **Scope**: identify the tenant and the failing endpoint.
-2. **Search logs**: pull recent errors from the configured log source (Log-MCP).
-3. **Correlate**: join L7 metrics (status code, latency, upstream) with stack traces for the same request.
-4. **Classify**: client error (bad cert, wrong URL, expired token) or platform regression (spike across tenants, upstream 5xx).
-5. **Runbook**: match the error signature to a runbook (Docs-MCP).
-6. **Escalate**: for platform regressions, create a Jira bug whose priority comes from the SLA policy (Jira-MCP).
-7. **Reply**: draft the customer email, a human approves it, then it is sent (Email-MCP).
+1. **Scope**: identify the tenant, the service and the symptom.
+2. **Compare tenants**: `get_tenant_risk` ranks every tenant and lists failures seen in two or more of them (Log-MCP).
+3. **Read the errors**: `get_error_summary` groups the tenant's errors; `correlate_request` follows one request across services to its first failing hop.
+4. **Classify**: `classify_failure` gives each failure a category, the rule that matched, the more likely side (customer, or platform with a deploy lead) and when it really began. A failure shared by other tenants points to the platform.
+5. **Runbook**: search the runbooks with the error signature and read the best match (Docs-MCP).
+6. **Jira**: comment on an open issue that covers the failure, or file a bug whose priority comes from the SLA policy; each write is previewed first and made only after approval (Jira-MCP).
+7. **Reply**: draft the customer email from a template; it is sent only after a person approves it (Email-MCP).
 
-The [triage orchestrator](orchestrator/README.md) runs these steps as a script against all four servers (`npm run triage:single-tenant`, `npm run triage:platform`). In Claude Desktop, a Claude Project runs the same workflow with [AGENT_INSTRUCTIONS.md](orchestrator/AGENT_INSTRUCTIONS.md) as its instructions; [TRIAGE_PROMPT.md](orchestrator/TRIAGE_PROMPT.md) has five scenarios to run against it.
+The [triage orchestrator](orchestrator/README.md) is a scripted host that runs the core of this workflow against all four servers with fixed rules (`npm run demo`, `npm run demo:platform`); it classifies with its own rules in `lib/classify.mjs` and does not call `correlate_request` or `classify_failure`. In Claude Desktop, a Claude Project runs the same workflow with [AGENT_INSTRUCTIONS.md](orchestrator/AGENT_INSTRUCTIONS.md) as its instructions; [TRIAGE_PROMPT.md](orchestrator/TRIAGE_PROMPT.md) has seven scenarios to run against it.
 
 ---
 
@@ -94,27 +130,29 @@ All logs and tenants are synthetic. No real customer data is used. The simulated
 
 ## Evaluation
 
-A benchmark of simulated incidents (`eval/incidents/`). Each scenario has an expected classification and runbook. Measured:
+| What | Result | How to reproduce |
+|---|---|---|
+| Automated tests | **181 passing** across 6 suites: log-mcp 61, docs-mcp 34, jira-mcp 38, email-mcp 27, orchestrator 6, repo scripts 15. Unit, integration and stdio end-to-end tests, a stdout protocol check per server, and query-parity tests that compare every log backend with the JSONL file | `npm run test:all` |
+| Live Elasticsearch | 5 checks: same records and summaries as the file for every tenant, the reader's limits, PII fields not searchable | `npm run test:live` in `servers/log-mcp` (needs Docker) |
+| Scripted triage | Single-tenant (webhooks 502): single-tenant, outage, runbook `webhook-502-bad-gateway`, Highest bug, draft to the on-call lead, 13 tool calls. Platform-wide (payments 500): all 4 tenants, degraded, comment on the existing bug, 12 tool calls. About 1 s each | `npm run demo`, `npm run demo:platform` |
+| Claude Desktop | 7 scenarios with real Jira Cloud: two incidents, a question that is not an incident, an internal overview, a repeat complaint, learnings, and request tracing with classification | [DESKTOP_RESULTS.md](orchestrator/DESKTOP_RESULTS.md) |
+| Security | Each safeguard was removed once to show which test fails without it | [SECURITY_REVIEW.md](docs/SECURITY_REVIEW.md) |
 
-- classification accuracy (client vs. platform)
-- runbook match accuracy
-- time-to-triage per incident
-- PII leakage (masked fields must never appear in tool output)
-
-Results will be reported here once the benchmark runs.
+**Not yet run: a benchmark.** A set of simulated incidents (`eval/incidents/`), each with an expected classification, runbook and Jira action, will measure classification accuracy (customer vs. platform), runbook match accuracy, tool calls and time per incident, and PII leakage across many cases rather than a few hand-checked ones.
 
 ---
 
-## Project structure (target)
+## Project structure
 
 ```
 incident-triage-agent/
 ├── servers/
 │   ├── log-mcp/
 │   │   └── src/
-│   │       ├── index.ts
-│   │       ├── tools/
-│   │       ├── resources/
+│   │       ├── index.ts, http.ts  # stdio and Streamable HTTP entry points
+│   │       ├── tools.ts, resources.ts
+│   │       ├── logs.ts          # tenant checks, summaries, correlation, classification, audit
+│   │       ├── classify.ts      # failure classification rules
 │   │       ├── sources/         # jsonl.ts, elk.ts, oci-lql-mock.ts
 │   │       └── pii.ts           # masking rules
 │   ├── jira-mcp/
@@ -124,20 +162,18 @@ incident-triage-agent/
 │   ├── triage.mjs
 │   ├── lib/classify.mjs         # single-tenant vs platform, impact from failure rate
 │   ├── AGENT_INSTRUCTIONS.md    # Claude Project instructions for the Desktop agent
-│   ├── TRIAGE_PROMPT.md         # five Claude Desktop scenarios
+│   ├── TRIAGE_PROMPT.md         # seven Claude Desktop scenarios
 │   └── DESKTOP_RESULTS.md       # results of those scenarios
 ├── docs/
 │   ├── kb/                      # runbooks/, postmortems/, faq/ (Markdown + YAML frontmatter)
-│   └── SECURITY_REVIEW.md       # untrusted-input checks, one finding fixed
+│   └── SECURITY_REVIEW.md       # each safeguard, and the test that fails without it
 ├── data/
 │   ├── tenants.json
 │   ├── contacts.json            # allowed email recipients per tenant (synthetic)
 │   ├── generated/               # synthetic logs + audit log (git-ignored)
 │   └── learnings/               # per-service notes, reviewed before a model sees them (git-ignored)
 ├── shared/                      # http-transport.ts: one source, copied into each server by scripts/sync-shared.mjs
-├── scripts/                     # sync-shared, install.mjs (MCP client installer), seed-elk.mjs, their tests, lab-home.sh; planned: seed-jira
-├── eval/
-│   └── incidents/               # benchmark scenarios + expected results
+├── scripts/                     # setup, test-all, install.mjs (MCP client installer), seed-elk.mjs, sync-shared, their tests, lab-home.sh
 ├── docker-compose.yml           # Elasticsearch, bound to 127.0.0.1
 ├── .env.example                 # ELASTIC_PASSWORD for Docker Compose and the seed script only
 └── README.md
@@ -173,7 +209,7 @@ TypeScript · Node.js · `@modelcontextprotocol/sdk` · Zod · Express · Elasti
 
 ## Setup
 
-Each server has its own README with setup steps: [Log-MCP](servers/log-mcp/README.md), [Jira-MCP](servers/jira-mcp/README.md), [Docs-MCP](servers/docs-mcp/README.md), [Email-MCP](servers/email-mcp/README.md). Secrets go in `.env`, which is never committed. Use `.env.example` as a template.
+`npm run setup` (see [Quick start](#quick-start)) builds everything for local use. Each server has its own README with its tools, settings and tests: [Log-MCP](servers/log-mcp/README.md), [Jira-MCP](servers/jira-mcp/README.md), [Docs-MCP](servers/docs-mcp/README.md), [Email-MCP](servers/email-mcp/README.md). Secrets go in `.env`, which is never committed. Use `.env.example` as a template.
 
 ### Elasticsearch (optional)
 

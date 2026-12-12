@@ -4,6 +4,10 @@
   "description": "Repo-level scripts. Each server under servers/ is its own npm package.",
   "type": "module",
   "scripts": {
+    "setup": "node scripts/setup.mjs",
+    "demo": "node orchestrator/triage.mjs --tenant tenant-a --service webhooks",
+    "demo:platform": "node orchestrator/triage.mjs --tenant tenant-b --service payments-api",
+    "test:all": "node scripts/test-all.mjs",
     "sync-shared": "node scripts/sync-shared.mjs",
     "check-shared": "node scripts/sync-shared.mjs --check",
     "install-clients": "node scripts/install.mjs",
