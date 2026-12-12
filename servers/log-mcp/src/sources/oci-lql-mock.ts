@@ -10,7 +10,7 @@ import { LEVELS, TENANT_ID, TenantRequiredError, levelRank, type LogQuery, type 
 import { readLogFile } from "./jsonl.js";
 
 export const SCOPE = "triage/app-logs"; // stands in for "<compartment OCID>/<log group OCID>/<log OCID>"
-const FIELDS = ["tenant_id", "service", "level", "status", "errorCode"] as const; // the only fields a query may name
+const FIELDS = ["tenant_id", "service", "level", "status", "errorCode", "requestId"] as const; // the only fields a query may name
 type Field = (typeof FIELDS)[number];
 
 export class LqlError extends Error {}
@@ -28,6 +28,7 @@ export function toLql(q: LogQuery): string {
   }
   if (q.status !== undefined) where.push(`data.status = ${Number(q.status)}`);
   if (q.errorCode) where.push(`lower(data.errorCode) = ${quote(q.errorCode.toLowerCase())}`);
+  if (q.requestId) where.push(`data.requestId = ${quote(q.requestId)}`);
   return `search "${SCOPE}" | where ${where.join(" and ")} | sort by datetime desc`;
 }
 

@@ -33,7 +33,11 @@ export interface LogQuery {
   minLevel?: Level;
   status?: number;
   errorCode?: string;
+  requestId?: string; // one request's records, across services
 }
+
+// Request IDs are matched exactly; this shape keeps them out of any query syntax
+export const REQUEST_ID = /^[A-Za-z0-9_.:-]{1,64}$/;
 
 export interface LogSource {
   readonly name: string; // e.g. "jsonl", "elasticsearch", "oci-logging-mock"

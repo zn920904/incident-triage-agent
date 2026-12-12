@@ -52,11 +52,11 @@ The [triage orchestrator](orchestrator/README.md) runs these steps as a script a
 
 ## MCP servers
 
-Target: **23 tools, 7 resources** (21 tools built; the two marked "with ELK" come with Elasticsearch).
+**23 tools, 7 resources**, all built.
 
 | Server | Tools | Resources |
 |---|---|---|
-| **Log-MCP** (JSONL, Elasticsearch, OCI Logging mock ✅) | `search_logs`, `get_error_summary`, `get_tenant_risk`, `list_deploys` ✅; `correlate_request`, `classify_failure` (with ELK) | `logs://tenants/{tenantId}/recent-errors`, `logs://sources` |
+| **Log-MCP** (JSONL, Elasticsearch, OCI Logging mock ✅) | `search_logs`, `get_error_summary`, `get_tenant_risk`, `list_deploys`, `correlate_request`, `classify_failure` ✅ | `logs://tenants/{tenantId}/recent-errors`, `logs://sources` |
 | **Jira-MCP** ✅ | `search_issues`, `get_issue`, `get_sla_targets`, `get_queue_health`, `create_bug`, `add_comment` | `jira://issues/{key}`, `jira://sla-policy` |
 | **Docs-MCP** ✅ | `search_docs`, `get_doc`, `list_docs`, `suggest_related_docs`, `read_learnings`, `write_learnings` | `docs://index`, `docs://{slug}` |
 | **Email-MCP** ✅ | `list_contacts`, `list_templates`, `draft_email`, `send_email`, `discard_draft` | `email://templates` |
@@ -66,6 +66,7 @@ Target: **23 tools, 7 resources** (21 tools built; the two marked "with ELK" com
 - **Dual-source log routing**: one query interface with two backends, Elasticsearch and OCI Logging (a mock that runs LQL-style queries), plus the JSONL file for local work. `LOG_SOURCE` sets the default; any call can name another with `source`. Each answer says which source answered and shows the query in that backend's own language (`nativeQuery`: LQL or Elasticsearch query DSL).
 - **Tenant isolation**: every log query must include a `tenant_id`, and adapters enforce the filter, so one tenant's logs never leak into another's results.
 - **PII masking**: emails, IPs, bearer tokens and API keys are scrubbed from log lines before they reach the model.
+- **Explainable classification**: `classify_failure` names a failure category and the rule that matched, reading HTTP status, error code, upstream host and latency before any message words, and says `unknown` rather than guess. When a failure began is looked up over the full 7 days, so a short window cannot hide a deploy made before it; a deploy shortly before the first error is reported as a lead, not proof.
 - **SLA-based triage**: bug priority comes from tenant tier × impact (see `jira://sla-policy`).
 - **Reviewed learnings**: an assistant can leave a short note per service for the next triage, but notes are cleaned (no links, mentions, secrets or personal data), stored unreviewed, and shown to a model only after a named person reviews them with a CLI. A note can carry text an attacker put in a log line, so the model cannot approve its own notes.
 - **Confirm-before-write Jira**: `create_bug` and `add_comment` first return a preview and write nothing; the write needs the person's yes through the client (MCP elicitation) or a confirm token bound by HMAC to the exact arguments, valid 5 minutes, per server process.
@@ -79,7 +80,7 @@ Target: **23 tools, 7 resources** (21 tools built; the two marked "with ELK" com
 
 | Source | Real or simulated | Notes |
 |---|---|---|
-| Application logs | **Synthetic JSONL** (`data/generated/`, `npm run generate`) | ~7,000 records over 7 days for 4 tenants, mirroring INC-4..9, with fake PII to exercise masking |
+| Application logs | **Synthetic JSONL** (`data/generated/`, `npm run generate`) | ~7,100 records over 7 days for 4 tenants, mirroring INC-4..9, with fake PII to exercise masking. Each failing incident request also has an upstream hop with the same request ID, so it can be followed across services |
 | Elasticsearch | **Real** (local Docker, `docker-compose.yml`) | The same synthetic logs, loaded by `npm run seed-elk`; `LOG_SOURCE=elk` switches Log-MCP to it behind the same `LogSource` interface |
 | OCI Logging | **Mock adapter** | Same interface. Each query is written as an LQL-style search string, then parsed and run over the generated logs; the string is returned as `nativeQuery` |
 | Jira | **Real** (Jira Cloud free plan) | Bugs are created through the REST API |
@@ -159,7 +160,7 @@ TypeScript · Node.js · `@modelcontextprotocol/sdk` · Zod · Express · Elasti
 | Log-MCP: PII masking, tenant isolation | ✅ |
 | Log-MCP: Elasticsearch source (read-only user, strict mapping) | ✅ |
 | Log-MCP: OCI Logging mock, source chosen per call | ✅ |
-| Log-MCP: request correlation, failure classification | ⬜ |
+| Log-MCP: request correlation, failure classification | ✅ |
 | Email-MCP: typed templates, human approval, send limits | ✅ |
 | Triage workflow across all servers | ✅ |
 | Streamable HTTP + API-key auth | ✅ |

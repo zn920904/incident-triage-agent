@@ -1,11 +1,11 @@
-// MCP tools: search_logs and get_error_summary (tenant-scoped, masked text only), get_tenant_risk
-// (counts for every tenant, no log text) and list_deploys (platform deploy history, no tenant data).
+// MCP tools: search_logs, get_error_summary, correlate_request and classify_failure (tenant-scoped, masked text
+// only), get_tenant_risk (counts for every tenant, no log text) and list_deploys (platform deploy history).
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { logger, runtime as defaultRuntime } from "./runtime.js";
 import type { ToolRuntime } from "./shared/observability.js";
 import { LogService, UnknownSourceError, UnknownTenantError, resolveWindow } from "./logs.js";
-import { LEVELS, LogSourceUnavailableError, TENANT_ID, TenantRequiredError } from "./sources/types.js";
+import { LEVELS, LogSourceUnavailableError, REQUEST_ID, TENANT_ID, TenantRequiredError } from "./sources/types.js";
 import { DeployHistory } from "./deploys.js";
 
 const ok = (data: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] });
@@ -93,6 +93,41 @@ export function registerTools(server: McpServer, logs: LogService, runtime: Tool
     },
     logged("get_tenant_risk", async ({ service, sinceMinutes, from, to, source }) =>
       guarded(() => logs.tenantRisk(resolveWindow({ sinceMinutes, from, to }), service, source)))
+  );
+
+  // ── correlate_request ─────────────────────────────────────────
+  server.registerTool(
+    "correlate_request",
+    {
+      description: `Follow one request across services: every record with this request ID in one tenant's logs, oldest first, as a timeline with each record's offset from the first, the path (e.g. delivery-queue → webhooks), the first failing hop and the outcome. Take request IDs from get_error_summary (sampleRequestIds) or search_logs. Searches only the given tenant: an ID from another tenant finds nothing. ${MASKING}`,
+      annotations: READ_ONLY,
+      inputSchema: {
+        tenantId,
+        requestId: z.string().trim().regex(REQUEST_ID, "Request IDs look like req_l9xcd16f").describe("Request ID, e.g. req_l9xcd16f"),
+        ...window,
+        sinceMinutes: window.sinceMinutes.default(10_080).describe("Look back this many minutes from now (default and max 7 days). Ignored when from is set."),
+        source,
+      },
+    },
+    logged("correlate_request", async ({ tenantId, requestId, sinceMinutes, from, to, source }) =>
+      guarded(() => logs.correlate(tenantId, requestId, resolveWindow({ sinceMinutes, from, to }), source)))
+  );
+
+  // ── classify_failure ──────────────────────────────────────────
+  server.registerTool(
+    "classify_failure",
+    {
+      description: "Classify one tenant's failures in a window. For each error group (service + status + error code): a category (upstream_unreachable, timeout, rate_limited, backlog, job_stalled or unknown) with the rule that matched as evidence, likelySide (customer, \"platform (deploy lead)\" or unknown) with the reason, when the failure really started (looked up over 7 days, so it may be before the window), and deployLead: a deploy of that service in the 24 hours before the first error. Rules read HTTP status, error code, upstream host and latency first, message words only when those say nothing. A deploy lead is a lead, not proof; say so. unknown means no rule matched: read examples with search_logs. Whether other tenants have the same failure: get_tenant_risk. Returns no log text.",
+      annotations: READ_ONLY,
+      inputSchema: {
+        tenantId,
+        service: z.string().trim().toLowerCase().max(50).optional().describe("Only this service"),
+        ...window,
+        source,
+      },
+    },
+    logged("classify_failure", async ({ tenantId, service, sinceMinutes, from, to, source }) =>
+      guarded(() => logs.classify(tenantId, resolveWindow({ sinceMinutes, from, to }), service, deploys, source)))
   );
 
   // ── list_deploys ──────────────────────────────────────────────

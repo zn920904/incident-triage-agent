@@ -49,7 +49,8 @@ export class JsonlLogSource implements LogSource {
         && (!q.level || r.level === q.level)
         && (!q.minLevel || levelRank(r.level) >= levelRank(q.minLevel))
         && (q.status === undefined || r.status === q.status)
-        && (!q.errorCode || r.errorCode?.toLowerCase() === q.errorCode.toLowerCase());
+        && (!q.errorCode || r.errorCode?.toLowerCase() === q.errorCode.toLowerCase())
+        && (!q.requestId || r.requestId === q.requestId);
     });
   }
 

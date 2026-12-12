@@ -4,7 +4,9 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { maskDeep, maskText, type Redactions } from "./pii.js";
 import { currentCaller } from "./shared/observability.js";
-import { TENANT_ID, type Level, type LogRecord, type LogSource } from "./sources/types.js";
+import { REQUEST_ID, TENANT_ID, type Level, type LogRecord, type LogSource } from "./sources/types.js";
+import { classifyGroup, sideFor, type GroupFacts } from "./classify.js";
+import type { DeployHistory } from "./deploys.js";
 
 export interface Tenant { id: string; name: string; tier: string }
 
@@ -35,6 +37,9 @@ export interface SearchParams {
 }
 
 const MINUTE = 60_000;
+const LOOKBACK_MS = 7 * 24 * 60 * MINUTE; // how far back classify looks for when a failure began (the data cap)
+const MAX_TIMELINE = 100; // records in one request's timeline
+const isError = (r: LogRecord) => r.level === "error" || r.level === "warn" || (r.status ?? 0) >= 400;
 
 // Query for docs-mcp's search_docs: service + error code or failing status. Otherwise service + plain words
 // from the message (IDs and numbers dropped), plus "delayed latency" for slow successful requests.
@@ -240,6 +245,115 @@ export class LogService {
       tenants,
       sharedFailures, // same service + status + error code in two or more tenants
       ...(anyRows ? {} : { hint: s.newest ? `No logs in this window; the newest log in the source is ${s.newest}. Widen sinceMinutes or regenerate the sample logs.` : "The log source is empty." }),
+    };
+  }
+
+  // One request across services, oldest first. Scoped to one tenant: a request ID from another tenant finds
+  // nothing, with the same answer as an ID that does not exist, so the tool cannot test where an ID belongs.
+  async correlate(tenantId: string, requestId: string, window: Window, sourceName?: string) {
+    this.requireTenant(tenantId);
+    if (!REQUEST_ID.test(requestId)) throw new Error("invalid request ID"); // the tool schema rejects these first
+    const source = this.pick(sourceName);
+    const q = { tenantId, requestId, from: window.from, to: window.to };
+    const rows = (await source.query(q)).sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+    const shown = rows.slice(0, MAX_TIMELINE);
+    const redactions: Redactions = {};
+    const t0 = shown.length ? Date.parse(shown[0].timestamp) : 0;
+    const timeline = shown.map((r) => ({
+      timestamp: r.timestamp,
+      offsetMs: Date.parse(r.timestamp) - t0, // from the first record of this request
+      service: r.service,
+      level: r.level,
+      ...(r.route ? { route: `${r.method ?? ""} ${r.route}`.trim() } : {}),
+      ...(r.status !== undefined ? { status: r.status } : {}),
+      ...(r.errorCode ? { errorCode: r.errorCode } : {}),
+      ...(r.latencyMs !== undefined ? { latencyMs: r.latencyMs } : {}),
+      ...(r.upstream ? { upstream: r.upstream } : {}),
+      message: maskText(r.message, redactions),
+    }));
+    const failing = timeline.find((r) => r.level === "error" || r.level === "warn" || (r.status ?? 0) >= 400);
+    const outcome = !rows.length ? "not_found"
+      : rows.some((r) => r.level === "error" || (r.status ?? 0) >= 500) ? "failed"
+      : rows.some(isError) ? "degraded" : "succeeded";
+    const nativeQuery = source.explain?.(q);
+    this.audit({ tool: "correlate_request", source: source.name, tenantId, filters: { requestId }, window, records: rows.length, redactions });
+    return {
+      tenantId,
+      requestId,
+      source: source.name,
+      ...(nativeQuery ? { nativeQuery: maskText(nativeQuery) } : {}),
+      window: { from: window.from.toISOString(), to: window.to.toISOString() },
+      outcome,
+      records: rows.length,
+      ...(rows.length > MAX_TIMELINE ? { truncated: `showing the first ${MAX_TIMELINE} of ${rows.length} records` } : {}),
+      path: timeline.map((r) => r.service).filter((sv, i, a) => sv !== a[i - 1]).join(" → "),
+      ...(rows.length ? { durationMs: Date.parse(rows[rows.length - 1].timestamp) - t0 } : {}),
+      ...(failing ? { failingHop: { service: failing.service, offsetMs: failing.offsetMs, ...(failing.status !== undefined ? { status: failing.status } : {}), ...(failing.errorCode ? { errorCode: failing.errorCode } : {}) } } : {}),
+      redactions,
+      timeline,
+      ...(rows.length ? {} : { hint: `No records for this request ID in ${tenantId} in this window. Check the ID, or widen the window (up to 7 days). Only ${tenantId}'s logs are searched.` }),
+    };
+  }
+
+  // Error groups with a failure category, the rule that matched, where the problem more likely sits, and a deploy
+  // lead. When a failure began is looked up over the whole 7-day lookback, not just the window: with a short window
+  // the first error in the window is just the window's start, which would hide a deploy made before it.
+  async classify(tenantId: string, window: Window, service: string | undefined, deploys: DeployHistory, sourceName?: string, now = new Date()) {
+    this.requireTenant(tenantId);
+    const source = this.pick(sourceName);
+    const rows = (await source.query({ tenantId, from: window.from, to: window.to, service })).filter(isError);
+    const groups = new Map<string, { facts: GroupFacts; count: number; first: string; last: string }>();
+    for (const r of rows) { // newest first
+      const key = `${r.service}|${r.status ?? ""}|${r.errorCode ?? ""}|${r.status ? "" : r.level}`;
+      const g = groups.get(key) ?? { facts: { service: r.service, status: r.status, errorCode: r.errorCode, level: r.level, upstreams: [], messages: [] }, count: 0, first: r.timestamp, last: r.timestamp };
+      g.count++;
+      g.first = r.timestamp;
+      if (r.upstream && !g.facts.upstreams.includes(r.upstream)) g.facts.upstreams.push(r.upstream);
+      if (r.latencyMs !== undefined) g.facts.maxLatencyMs = Math.max(g.facts.maxLatencyMs ?? 0, r.latencyMs);
+      if (g.facts.messages.length < 5) g.facts.messages.push(r.message);
+      groups.set(key, g);
+    }
+    const lookbackFrom = new Date(Math.max(now.getTime() - LOOKBACK_MS, 0));
+    const out = [];
+    for (const g of [...groups.values()].sort((a, b) => b.count - a.count)) {
+      const f = g.facts;
+      // when did this failure really begin? same tenant, service, status and error code, over the full lookback
+      const earlier = await source.query({ tenantId, service: f.service, status: f.status, errorCode: f.errorCode, from: lookbackFrom, to: window.to });
+      const same = earlier.filter((r) => isError(r) && (f.status !== undefined || (r.status === undefined && r.level === f.level)));
+      const startedAt = same.length ? same[same.length - 1].timestamp : g.first;
+      const startedBeforeWindow = Date.parse(startedAt) < window.from.getTime();
+      const atLookbackEdge = Date.parse(startedAt) - lookbackFrom.getTime() < 60 * MINUTE;
+      const lead = deploys.leadFor(f.service, new Date(startedAt));
+      const c = classifyGroup(f);
+      const side = sideFor(f, c, lead);
+      out.push({
+        service: f.service,
+        ...(f.status !== undefined ? { status: f.status } : {}),
+        ...(f.errorCode ? { errorCode: f.errorCode } : {}),
+        level: f.level,
+        count: g.count,
+        category: c.category,
+        evidence: c.evidence,
+        likelySide: side.likelySide,
+        sideReason: side.sideReason,
+        firstSeenInWindow: g.first,
+        lastSeen: g.last,
+        startedAt,
+        ...(startedBeforeWindow ? { startedBeforeWindow: true } : {}),
+        ...(atLookbackEdge ? { startNote: "the first error is at the edge of the 7 days of data: it may have started earlier" } : {}),
+        ...(lead ? { deployLead: { version: lead.version, previousVersion: lead.previousVersion, status: lead.status, deployedAt: lead.timestamp, minutesBeforeFirstError: Math.round((Date.parse(startedAt) - Date.parse(lead.timestamp)) / MINUTE), summary: lead.summary, note: "a deploy shortly before the first error is a lead, not proof" } } : {}),
+      });
+    }
+    this.audit({ tool: "classify_failure", source: source.name, tenantId, filters: { service }, window, groups: out.length });
+    const t = this.tenants.find((x) => x.id === tenantId);
+    return {
+      tenantId,
+      tier: t?.tier,
+      source: source.name,
+      window: { from: window.from.toISOString(), to: window.to.toISOString() },
+      rules: "Category from HTTP status, error code, upstream host and latency first; message words only when those say nothing; unknown when no rule matched. Whether other tenants have the same failure: get_tenant_risk.",
+      groups: out,
+      ...(out.length ? {} : { hint: await this.emptyHint(source, tenantId, window) }),
     };
   }
 

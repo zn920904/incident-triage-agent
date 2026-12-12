@@ -204,7 +204,7 @@ test("MCP server: tools, resources, validation and masking over stdio", async ()
   const call = async (name, args) => client.callTool({ name, arguments: args });
   try {
     const tools = (await client.listTools()).tools;
-    assert.deepEqual(tools.map((t) => t.name).sort(), ["get_error_summary", "get_tenant_risk", "list_deploys", "search_logs"]);
+    assert.deepEqual(tools.map((t) => t.name).sort(), ["classify_failure", "correlate_request", "get_error_summary", "get_tenant_risk", "list_deploys", "search_logs"]);
     const deploys = JSON.parse((await call("list_deploys", { service: "payments-api", sinceMinutes: 10_080 })).content[0].text);
     assert.equal(deploys.deploys[0].version, "v2.3");
     const unknownService = await call("list_deploys", { service: "billing" }).catch((e) => e); // not in the enum built from the history

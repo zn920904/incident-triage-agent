@@ -91,6 +91,33 @@ for (let i = 0; i < 24; i++) {
   add({ timestamp: at(rand() * 12 * HOUR), tenant_id: "tenant-d", service: "webhooks", level: "warn", method: "POST", route: "/v1/webhooks/deliver", status: 200, latencyMs: Math.round(600_000 + rand() * 300_000), message: `Delivered ${id("evt")} after ${10 + Math.floor(rand() * 5)}m delay` });
 }
 
+// Upstream hops: the service that received each failing request and passed it on logs a debug line with the
+// same requestId, a little before the failure (by the failing call's latency). Debug, with no HTTP status, so
+// error counts, groups and rankings are unchanged; correlate_request uses these to show the path.
+// A separate PRNG, so the records above stay exactly what they were before hops existed.
+let hopSeed = 7;
+const hopRand = () => { hopSeed |= 0; hopSeed = (hopSeed + 0x6d2b79f5) | 0; let t = Math.imul(hopSeed ^ (hopSeed >>> 15), 1 | hopSeed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+const hopFor = (r: LogRecord): LogRecord | undefined => {
+  const before = (extraMs: number) => new Date(Date.parse(r.timestamp) - (r.latencyMs ?? 0) - extraMs).toISOString();
+  const hop = (service: string, message: string): LogRecord => ({
+    requestId: r.requestId, timestamp: before(2 + Math.floor(hopRand() * 40)), tenant_id: r.tenant_id, service, level: "debug",
+    ...(r.method ? { method: r.method } : {}), ...(r.route ? { route: r.route } : {}), message,
+  });
+  if (r.service === "webhooks" && r.status === 502) {
+    const evt = /Delivery (evt_[a-z0-9]+)/.exec(r.message)?.[1] ?? "event";
+    const attempt = /attempt (\d+\/\d+)/.exec(r.message)?.[1] ?? "1/5";
+    return hop("delivery-queue", `Dequeued ${evt} for delivery, attempt ${attempt}`);
+  }
+  if (r.status !== undefined && r.status >= 500 && ["auth", "payments-api", "reporting"].includes(r.service)) {
+    return hop("public-api", `${r.method} ${r.route} forwarded to ${r.service}`);
+  }
+  return undefined;
+};
+for (const r of [...records]) {
+  const h = hopFor(r);
+  if (h) records.push(h);
+}
+
 records.sort((a, b) => a.timestamp.localeCompare(b.timestamp));
 mkdirSync(dirname(out), { recursive: true });
 writeFileSync(out, records.map((r) => JSON.stringify(r)).join("\n") + "\n");

@@ -30,6 +30,7 @@ export function buildQuery(q: LogQuery): Clause {
   if (q.minLevel) filter.push({ terms: { level: LEVELS.filter((l) => levelRank(l) >= levelRank(q.minLevel!)) } });
   if (q.status !== undefined) filter.push({ term: { status: q.status } });
   if (q.errorCode) filter.push({ term: { errorCode: { value: q.errorCode, case_insensitive: true } } });
+  if (q.requestId) filter.push({ term: { requestId: q.requestId } });
   return {
     size: MAX_RECORDS,
     track_total_hits: MAX_RECORDS + 1, // enough to tell "exactly 10,000" from "more than 10,000"

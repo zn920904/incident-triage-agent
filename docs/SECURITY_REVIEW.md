@@ -165,7 +165,7 @@ The OCI Logging mock turns each query into an LQL-style string and runs that str
 | Rule | Where |
 |---|---|
 | Every value is single-quoted with `'` doubled; numbers are written with `Number()` | `toLql`, `quote` in `servers/log-mcp/src/sources/oci-lql-mock.ts` |
-| The parser accepts only `and` of comparisons, `or` only inside parentheses, five filter fields (no PII field), one scope, `sort by datetime desc` | `parseLql` |
+| The parser accepts only `and` of comparisons, `or` only inside parentheses, six filter fields (no PII field), one scope, `sort by datetime desc` | `parseLql` |
 | A query must name exactly one tenant with a plain top-level comparison; anything else is refused like a missing tenant | `OciLqlMockSource.run` |
 | `nativeQuery` in a response is masked like any other output | `servers/log-mcp/src/logs.ts` |
 | `source` is an enum of the configured sources; every audit line names the source | `tools.ts`, `logs.ts` |
@@ -176,16 +176,36 @@ The OCI Logging mock turns each query into an LQL-style string and runs that str
 | The one-tenant check in `run` | "the mock refuses queries without exactly one plain tenant filter …" fails |
 | Masking `nativeQuery` | "one LogService, several sources …" fails: an email typed as an error code would come back unmasked |
 
+## Request correlation and failure classification
+
+`correlate_request` takes a request ID from the model, and `classify_failure` makes a claim (where the problem sits) that an engineer may repeat to a customer.
+
+| Rule | Where |
+|---|---|
+| A request ID must match `^[A-Za-z0-9_.:-]{1,64}$` (schema, then again in the service), so it cannot carry query syntax | `REQUEST_ID` in `sources/types.ts`, `tools.ts` |
+| `correlate_request` searches one tenant only; an ID from another tenant gets the same answer as an ID that does not exist, so it cannot test where an ID belongs | `LogService.correlate` |
+| The timeline's messages are masked; at most 100 records | same |
+| `classify_failure` returns categories and reasons, no log text | `LogService.classify` |
+| A deploy is a lead only if it finished before the first error and within 24 hours of it; it is never called the cause | `DeployHistory.leadFor`, `sideFor` |
+| When a failure began is looked up over 7 days, not only the window | `LogService.classify` |
+
+| Rule removed | Result |
+|---|---|
+| Looking back 7 days for the first error (use the window's first error) | "a short window still finds when the failure began …" fails: with a 24-hour window the payments 500s seem to start at the window's edge, and the v2.3 deploy two days earlier is missed |
+| A deploy must come before the first error | 2 tests fail: search v4.1, deployed after the reindex had stopped, would be named as a lead |
+| Masking the timeline | "correlate_request: one request across services …" fails: emails, IPs and a bearer token come back |
+| Upstream hops without an HTTP status (give them `200`) | the sample-data test fails |
+
 ## Bounded reads
 
 Every read has a size limit set in the schema, so one call cannot return an unbounded amount of text:
 
 | Tool | Limit | Over the limit |
 |---|---|---|
-| `search_logs`, `get_error_summary`, `get_tenant_risk`, `list_deploys` | window at most 7 days (`sinceMinutes` ≤ 10080); `search_logs` at most 100 records | JSON-RPC -32602 before the handler runs |
+| `search_logs`, `get_error_summary`, `get_tenant_risk`, `list_deploys`, `correlate_request`, `classify_failure` | window at most 7 days (`sinceMinutes` ≤ 10080); `search_logs` at most 100 records; `correlate_request` at most 100 timeline records | JSON-RPC -32602 before the handler runs |
 | `get_doc` | at most 120 body lines per call; `start` and `next` page through the rest | -32602 for `lines` over 120; a tool error naming the valid range for `start` past the end |
 | `list_deploys` | `service` must be one that has deploys (enum built from the history) | -32602 listing the valid services |
 
 ## Test counts after this review
 
-Log-MCP 51, Docs-MCP 34, Jira-MCP 38, Email-MCP 27, orchestrator 6, repo scripts 15 (installer 10, seed 5): 171 in total. `npm run test:live` in Log-MCP adds 5 checks against a running Elasticsearch.
+Log-MCP 61, Docs-MCP 34, Jira-MCP 38, Email-MCP 27, orchestrator 6, repo scripts 15 (installer 10, seed 5): 181 in total. `npm run test:live` in Log-MCP adds 5 checks against a running Elasticsearch.

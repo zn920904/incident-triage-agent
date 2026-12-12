@@ -51,6 +51,15 @@ export class DeployHistory {
     return new DeployHistory(rows);
   }
 
+  /**
+   * The latest deploy of a service that finished before startedAt and no more than withinMs earlier.
+   * A deploy after the first error cannot have caused it, so it is never returned.
+   */
+  leadFor(service: string, startedAt: Date, withinMs = 24 * 3_600_000): DeployRecord | undefined {
+    const t = startedAt.getTime();
+    return this.deploys.find((d) => d.service === service && Date.parse(d.timestamp) <= t && Date.parse(d.timestamp) >= t - withinMs);
+  }
+
   /** Services that have at least one deploy, sorted: the tool's service enum. */
   services(): string[] {
     return [...new Set(this.deploys.map((d) => d.service))].sort();
