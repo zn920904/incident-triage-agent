@@ -46,7 +46,9 @@ Done in 13 tool calls. Jira key: INC-7. Nothing was sent.
 | Command | What it does |
 |---|---|
 | `npm run demo:platform` | A platform-wide incident: payments-api 500 in every tenant; comments on the existing payments bug instead of filing a new one |
-| `npm run test:all` | Every test suite: 181 tests, about 25 s |
+| `npm run demo:oci` | The same triage reading the OCI Logging mock; each log result shows the LQL that ran |
+| `npm run demo:elk` | The same triage reading Elasticsearch; needs Docker and the one-time setup in [Elasticsearch (optional)](#elasticsearch-optional) |
+| `npm run test:all` | Every test suite: 185 tests, about 25 s |
 | `npm run install-clients` | Add the four servers to Claude Desktop, Claude Code, Cursor and VS Code (dry run first; see [Installing into MCP clients](#installing-into-mcp-clients)) |
 
 Elasticsearch, real Jira Cloud and the Claude Desktop agent are optional: see [Setup](#setup).
@@ -132,9 +134,9 @@ All logs and tenants are synthetic. No real customer data is used. The simulated
 
 | What | Result | How to reproduce |
 |---|---|---|
-| Automated tests | **181 passing** across 6 suites: log-mcp 61, docs-mcp 34, jira-mcp 38, email-mcp 27, orchestrator 6, repo scripts 15. Unit, integration and stdio end-to-end tests, a stdout protocol check per server, and query-parity tests that compare every log backend with the JSONL file | `npm run test:all` |
+| Automated tests | **185 passing** across 6 suites: log-mcp 61, docs-mcp 34, jira-mcp 38, email-mcp 27, orchestrator 10, repo scripts 15. Unit, integration and stdio end-to-end tests, a stdout protocol check per server, and query-parity tests that compare every log backend with the JSONL file | `npm run test:all` |
 | Live Elasticsearch | 5 checks: same records and summaries as the file for every tenant, the reader's limits, PII fields not searchable | `npm run test:live` in `servers/log-mcp` (needs Docker) |
-| Scripted triage | Single-tenant (webhooks 502): single-tenant, outage, runbook `webhook-502-bad-gateway`, Highest bug, draft to the on-call lead, 13 tool calls. Platform-wide (payments 500): all 4 tenants, degraded, comment on the existing bug, 12 tool calls. About 1 s each | `npm run demo`, `npm run demo:platform` |
+| Scripted triage | Single-tenant (webhooks 502): single-tenant, outage, runbook `webhook-502-bad-gateway`, Highest bug, draft to the on-call lead, 13 tool calls. Platform-wide (payments 500): all 4 tenants, degraded, comment on the existing bug, 12 tool calls. About 1 s each. The same verdict from the file, the OCI Logging mock and Elasticsearch | `npm run demo`, `npm run demo:platform`, `npm run demo:oci`, `npm run demo:elk` |
 | Claude Desktop | 7 scenarios with real Jira Cloud: two incidents, a question that is not an incident, an internal overview, a repeat complaint, learnings, and request tracing with classification | [DESKTOP_RESULTS.md](orchestrator/DESKTOP_RESULTS.md) |
 | Security | Each safeguard was removed once to show which test fails without it | [SECURITY_REVIEW.md](docs/SECURITY_REVIEW.md) |
 
@@ -222,7 +224,10 @@ docker compose up -d                                  # Elasticsearch 8 on 127.0
 docker compose ps                                     # wait for "healthy"
 npm run seed-elk                                      # load data/generated/app-logs.jsonl and create the read-only user
 (cd servers/log-mcp && npm run test:live)             # compare Elasticsearch with the file, and check the user's limits
+npm run demo:elk                                      # the demo triage, reading the logs from Elasticsearch
 ```
+
+`npm run demo:elk` gives only Log-MCP the four Elasticsearch settings from `servers/log-mcp/.env` (Jira stays in mock mode) and prints `"source": "elasticsearch"` in every log result. If Elasticsearch is stopped it says so and stops. After `npm run generate` or `npm run setup`, run `npm run seed-elk` again so Elasticsearch holds the same logs as the file.
 
 - **Two passwords, two files.** The superuser password stays in the root `.env`; Log-MCP's `.env` holds only the reader's. The seed script refuses the same password for both, or `elastic` as Log-MCP's user.
 - **Read-only user.** `triage_reader` has `read` on the log index and nothing else: it cannot write, delete, read cluster settings or manage users. The seed script checks this after creating it, and `test:live` checks it again.

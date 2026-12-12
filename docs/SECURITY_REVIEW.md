@@ -208,4 +208,4 @@ Every read has a size limit set in the schema, so one call cannot return an unbo
 
 ## Test counts after this review
 
-Log-MCP 61, Docs-MCP 34, Jira-MCP 38, Email-MCP 27, orchestrator 6, repo scripts 15 (installer 10, seed 5): 181 in total. `npm run test:live` in Log-MCP adds 5 checks against a running Elasticsearch.
+Log-MCP 61, Docs-MCP 34, Jira-MCP 38, Email-MCP 27, orchestrator 10, repo scripts 15 (installer 10, seed 5): 185 in total. `npm run test:live` in Log-MCP adds 5 checks against a running Elasticsearch.

@@ -9,6 +9,7 @@
 //   node triage.mjs --tenant tenant-b --service payments-api
 //   node triage.mjs --tenant tenant-a --service webhooks --without jira-mcp
 //   node triage.mjs --http ...   (connect to the four servers already running over Streamable HTTP)
+//   node triage.mjs ... --log-source elk   (Log-MCP reads Elasticsearch, with servers/log-mcp/.env; or oci for the OCI Logging mock)
 //
 // Safety: in stdio mode Jira runs in mock mode (no JIRA_* variables are passed), and audit logs and the
 // outbox go to a temporary folder, so a demo run never touches real Jira or the project's data files.
@@ -23,6 +24,7 @@ import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
 import { classify, customerSummary, jiraQuery } from "./lib/classify.mjs";
+import { logMcpEnv } from "./lib/log-source.mjs";
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), ".."); // resolved from this file, not from cwd
 // Keys match the server names in claude_desktop_config.json
@@ -44,6 +46,8 @@ const { values: opts } = parseArgs({
     since: { type: "string", default: "1440" }, // minutes to look back
     without: { type: "string", multiple: true, default: [] }, // simulate a missing server
     http: { type: "boolean", default: false }, // connect over Streamable HTTP instead of starting child processes
+    "log-source": { type: "string", default: "jsonl" }, // jsonl, elk or oci: where Log-MCP reads logs (stdio mode)
+    "log-env": { type: "string", default: join(REPO, "servers", "log-mcp", ".env") }, // Elasticsearch settings for --log-source elk
   },
 });
 const sinceMinutes = Number(opts.since);
@@ -56,6 +60,13 @@ const env = {
   EMAIL_AUDIT_FILE: join(scratch, "email-audit.jsonl"),
   OUTBOX_FILE: join(scratch, "sent-emails.jsonl"),
 };
+// Log-MCP alone may get another log source; the other servers keep the environment above
+let logEnv = env;
+if (opts.http && opts["log-source"] !== "jsonl") {
+  console.log(`--log-source is ignored with --http: the servers were started with their own settings`);
+} else {
+  try { logEnv = logMcpEnv(opts["log-source"], env, opts["log-env"]); } catch (err) { console.log(`✘ ${err.message}`); process.exit(1); }
+}
 const clients = {};
 const transports = {}; // kept so HTTP sessions can be ended with DELETE at the end
 for (const [name, entry] of Object.entries(SERVERS)) {
@@ -69,8 +80,8 @@ for (const [name, entry] of Object.entries(SERVERS)) {
       transport = new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers: key ? { "x-api-key": key } : {} } });
       via = `HTTP ${url}`;
     } else {
-      transport = new StdioClientTransport({ command: process.execPath, args: [entry], cwd: scratch, env, stderr: "pipe" });
-      via = "stdio";
+      transport = new StdioClientTransport({ command: process.execPath, args: [entry], cwd: scratch, env: name === "log-mcp" ? logEnv : env, stderr: "pipe" });
+      via = name === "log-mcp" && !opts.http && opts["log-source"] !== "jsonl" ? `stdio, log source ${opts["log-source"]}` : "stdio";
     }
     const t0 = performance.now();
     await client.connect(transport);

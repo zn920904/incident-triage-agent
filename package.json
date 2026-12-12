@@ -7,6 +7,8 @@
     "setup": "node scripts/setup.mjs",
     "demo": "node orchestrator/triage.mjs --tenant tenant-a --service webhooks",
     "demo:platform": "node orchestrator/triage.mjs --tenant tenant-b --service payments-api",
+    "demo:elk": "node orchestrator/triage.mjs --tenant tenant-a --service webhooks --log-source elk",
+    "demo:oci": "node orchestrator/triage.mjs --tenant tenant-a --service webhooks --log-source oci",
     "test:all": "node scripts/test-all.mjs",
     "sync-shared": "node scripts/sync-shared.mjs",
     "check-shared": "node scripts/sync-shared.mjs --check",

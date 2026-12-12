@@ -22,7 +22,7 @@ The script never sends email. It prints the draft for review and discards it, be
 
 Jira writes take two calls, a preview and then the write with the preview's confirm token. This script runs against mock Jira only, so it confirms its own previews and says so in its output; a client used by a person must show the preview first.
 
-The servers must be built first (`npm run build` in each `servers/*` folder), and the log data generated (`npm run generate` in `servers/log-mcp`).
+The servers must be built and the log data generated first: `npm run setup` in the repo root does both.
 
 ```bash
 cd orchestrator
@@ -30,7 +30,9 @@ npm install
 npm run triage:single-tenant  # tenant-a webhooks 502: one tenant affected, new bug, outage
 npm run triage:platform       # tenant-b payments 500: all tenants affected, comment on the existing INC-5
 npm run triage:no-jira        # Jira-MCP left out: the other servers still work, no draft without a Jira key
-npm test                  # unit tests for the classification rules
+node triage.mjs --log-source oci   # Log-MCP reads the OCI Logging mock (results show the LQL)
+node triage.mjs --log-source elk   # Log-MCP reads Elasticsearch, with servers/log-mcp/.env (see the root README)
+npm test                  # classification rules, --log-source, and full runs against Elasticsearch (in-memory stand-in) and the OCI mock
 ```
 
 Over HTTP: start the four servers with `npm run start:http` (Jira: `start:http:mock`), each with its own key, then
@@ -46,6 +48,7 @@ Any tenant and service can be triaged: `node triage.mjs --tenant tenant-c --serv
 ## Safety
 
 - **Jira runs in mock mode.** No `JIRA_*` variables are passed to the child process and the `.env` file is not loaded, so a demo run never writes to Jira Cloud. The script stops if Jira reports any other mode.
+- **Only Log-MCP gets log settings.** With `--log-source elk`, only `ES_URL`, `ES_INDEX`, `ES_USERNAME` and `ES_PASSWORD` are read from `servers/log-mcp/.env`, and only Log-MCP receives them; anything else in that file is ignored, and the password is never printed.
 - **Scratch files.** Audit logs and the outbox go to a new temporary folder per run, not to `data/generated/`.
 - **Paths do not depend on the working directory.** Each server starts in the temporary folder and finds its data from its own file location, as it must under Claude Desktop.
 - **Duplicate tool names stop the run.** Hosts do not namespace tools, so two servers that expose the same tool name make routing ambiguous.
