@@ -19,14 +19,18 @@
   },
   "holdout": {
     "min": {
-      "incidents": 5,
+      "incidents": 9,
       "scope": 5,
       "category": 5,
       "sideRight": 3,
       "deployLead": 5,
       "runbook": 5,
       "priority": 5,
-      "parity": 5
+      "parity": 9,
+      "correlateSide": 4,
+      "stackOwner": 4,
+      "affected": 4,
+      "onset": 4
     },
     "max": {
       "sideWrong": 0,

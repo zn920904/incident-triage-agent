@@ -1,0 +1,67 @@
+{
+  "id": "h06-stack-in-another-service",
+  "kind": "correlate",
+  "group": "holdout: correlate",
+  "title": "public-api returns 503 because search's client throws; search was deployed shortly before",
+  "report": {
+    "tenant": "tenant-b",
+    "service": "public-api",
+    "sinceMinutes": 1440
+  },
+  "failures": [
+    {
+      "service": "public-api",
+      "tenants": [
+        "tenant-a",
+        "tenant-b",
+        "tenant-c",
+        "tenant-d"
+      ],
+      "count": 10,
+      "startHoursAgo": 20,
+      "endHoursAgo": 0.5,
+      "level": "error",
+      "status": 503,
+      "errorCode": "503",
+      "method": "GET",
+      "route": "/v1/projects",
+      "latencyMs": 40,
+      "upstream": "search.internal",
+      "message": "upstream search.internal unavailable: alias products-v8 missing",
+      "stack": "com.example.search.IndexUnavailableException: alias products-v8 missing\n\tat com.example.search.client.SearchClient.query(SearchClient.java:77)\n\tat com.example.search.client.SearchClient.withRetry(SearchClient.java:41)\n\tat com.example.publicapi.ProjectsController.list(ProjectsController.java:30)\n\tat io.undertow.server.Connectors.executeRootHandler(Connectors.java:387)"
+    }
+  ],
+  "deploys": [
+    {
+      "service": "search",
+      "hoursAgo": 21,
+      "version": "v4.2",
+      "previousVersion": "v4.1",
+      "summary": "Rename the products alias during reindex"
+    },
+    {
+      "service": "public-api",
+      "hoursAgo": 60,
+      "version": "v7.4",
+      "previousVersion": "v7.3",
+      "summary": "Cursor pagination for /v1/projects"
+    }
+  ],
+  "expected": {
+    "correlate": {
+      "likelySide": "platform",
+      "stackOwner": "search",
+      "affectedTenants": [
+        "tenant-a",
+        "tenant-b",
+        "tenant-c",
+        "tenant-d"
+      ],
+      "beganHoursAgo": [
+        20.2,
+        18
+      ]
+    }
+  },
+  "why": "The failing service is public-api, but every 503 carries a new stack whose top platform frame is search's client code, and search v4.2 went out an hour before. The verdict should point at search (platform), not call it public-api's regression, and not the customer's: the upstream is internal. All four tenants have about 10 failures."
+}

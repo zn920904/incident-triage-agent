@@ -1,0 +1,41 @@
+{
+  "id": "h07-slow-without-errors",
+  "kind": "correlate",
+  "group": "holdout: correlate",
+  "title": "tenant-c's CSV exports take 45 s but succeed",
+  "report": {
+    "tenant": "tenant-c",
+    "service": "reporting",
+    "sinceMinutes": 1440
+  },
+  "failures": [
+    {
+      "service": "reporting",
+      "tenants": [
+        "tenant-c"
+      ],
+      "count": 30,
+      "startHoursAgo": 10,
+      "endHoursAgo": 0.2,
+      "level": "warn",
+      "status": 200,
+      "method": "GET",
+      "route": "/v1/reports/export.csv",
+      "latencyMs": 45000,
+      "message": "CSV export of {n}000 rows finished after 45 s"
+    }
+  ],
+  "deploys": [],
+  "expected": {
+    "correlate": {
+      "likelySide": "unknown",
+      "stackOwner": null,
+      "affectedTenants": [],
+      "beganHoursAgo": [
+        11.2,
+        9.5
+      ]
+    }
+  },
+  "why": "No 5xx at all: the p95 latency of reporting rises from well under a second to tens of seconds for the last 10 hours. The verdict is 'slower without failing' (unknown side), no stack, no tenant with 5xx. The start comes from the metrics only, so it is the hour of the first slow request."
+}

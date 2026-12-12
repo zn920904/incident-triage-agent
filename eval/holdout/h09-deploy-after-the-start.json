@@ -1,0 +1,66 @@
+{
+  "id": "h09-deploy-after-the-start",
+  "kind": "correlate",
+  "group": "holdout: correlate",
+  "title": "A new exception in auth's code in every tenant; the only recent auth deploy came after it began",
+  "report": {
+    "tenant": "tenant-a",
+    "service": "auth",
+    "sinceMinutes": 1440
+  },
+  "failures": [
+    {
+      "service": "auth",
+      "tenants": [
+        "tenant-a",
+        "tenant-b",
+        "tenant-c",
+        "tenant-d"
+      ],
+      "count": 8,
+      "startHoursAgo": 14,
+      "endHoursAgo": 0.3,
+      "level": "error",
+      "status": 500,
+      "errorCode": "500",
+      "method": "POST",
+      "route": "/login",
+      "latencyMs": 120,
+      "message": "token cache lookup failed",
+      "stack": "com.example.auth.session.TokenCacheException: cache node unavailable\n\tat com.example.auth.session.TokenCache.get(TokenCache.java:91)\n\tat com.example.auth.LoginService.login(LoginService.java:47)\n\tat com.example.auth.api.LoginController.post(LoginController.java:22)"
+    }
+  ],
+  "deploys": [
+    {
+      "service": "auth",
+      "hoursAgo": 10,
+      "version": "v3.6",
+      "previousVersion": "v3.5",
+      "summary": "Shorter session cookie lifetime"
+    },
+    {
+      "service": "auth",
+      "hoursAgo": 40,
+      "version": "v3.5",
+      "previousVersion": "v3.4",
+      "summary": "Move the token cache to a new cluster"
+    }
+  ],
+  "expected": {
+    "correlate": {
+      "likelySide": "platform",
+      "stackOwner": "auth",
+      "affectedTenants": [
+        "tenant-a",
+        "tenant-b",
+        "tenant-c",
+        "tenant-d"
+      ],
+      "beganHoursAgo": [
+        14.2,
+        12.5
+      ]
+    }
+  },
+  "why": "The new exception is in auth's own code, so the platform. v3.6 came about 4 hours after the failure began, so it cannot be the cause; v3.5 came 26 hours before, outside the 24-hour lead window. The verdict is platform without a deploy lead."
+}

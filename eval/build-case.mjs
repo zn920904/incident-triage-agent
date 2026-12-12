@@ -2,7 +2,11 @@
 // their upstream hops, and the deploy history. Deterministic: the case id seeds the random numbers, and failures
 // are spread evenly (with jitter) between their start and end, so a time window always holds the same count.
 import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+// The metrics are counted the way log-mcp's generator counts them (needs npm run setup)
+const { deriveMetricRows } = await import(pathToFileURL(join(dirname(fileURLToPath(import.meta.url)), "..", "servers", "log-mcp", "dist", "metrics", "types.js")).href);
 
 const HOUR = 3_600_000;
 export const TENANTS = ["tenant-a", "tenant-b", "tenant-c", "tenant-d"];
@@ -23,7 +27,8 @@ function prng(text) {
 }
 
 // failure: { service, tenants, count (per tenant), startHoursAgo, endHoursAgo, level, status?, errorCode?,
-//   latencyMs?, upstream? (string, "{tenant}" allowed), method?, route?, message (template), hop? (service) }
+//   latencyMs?, upstream? (string, "{tenant}" allowed), method?, route?, message (template), hop? (service),
+//   stack? (a Java-style stack trace written on every record of the failure) }
 // Template fields: {tenant} {i} {evt} {n} (a number 100..999) {host} (the upstream).
 // deploy: { service, hoursAgo, version, previousVersion?, status? }
 export function buildCase(c, dir, end = new Date()) {
@@ -54,6 +59,7 @@ export function buildCase(c, dir, end = new Date()) {
           ...(f.status !== undefined ? { status: f.status } : {}), ...(f.errorCode ? { errorCode: f.errorCode } : {}),
           ...(f.latencyMs !== undefined ? { latencyMs: f.latencyMs } : {}), ...(host ? { upstream: host } : {}),
           message: fill(f.message),
+          ...(f.stack ? { stackTrace: f.stack } : {}),
         };
         records.push(r);
         if (f.hop) {
@@ -67,7 +73,9 @@ export function buildCase(c, dir, end = new Date()) {
   mkdirSync(dir, { recursive: true });
   const logFile = join(dir, "app-logs.jsonl");
   const deployFile = join(dir, "deploys.jsonl");
+  const metricsFile = join(dir, "metrics.jsonl");
   writeFileSync(logFile, records.map((r) => JSON.stringify(r)).join("\n") + "\n");
+  writeFileSync(metricsFile, deriveMetricRows(records).map((r) => JSON.stringify(r)).join("\n") + "\n");
   writeFileSync(deployFile, deploys.map((d) => JSON.stringify(d)).join("\n") + (deploys.length ? "\n" : ""));
-  return { logFile, deployFile, records: records.length };
+  return { logFile, deployFile, metricsFile, records: records.length };
 }

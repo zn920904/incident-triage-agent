@@ -1,0 +1,62 @@
+{
+  "id": "h08-known-exception-and-customer-endpoint",
+  "kind": "correlate",
+  "group": "holdout: correlate",
+  "title": "tenant-d's endpoint returns 502 for 5 hours; an old signing exception shows up once a day",
+  "report": {
+    "tenant": "tenant-d",
+    "service": "webhooks",
+    "sinceMinutes": 1440
+  },
+  "failures": [
+    {
+      "service": "webhooks",
+      "tenants": [
+        "tenant-d"
+      ],
+      "count": 25,
+      "startHoursAgo": 5,
+      "endHoursAgo": 0.2,
+      "level": "error",
+      "status": 502,
+      "errorCode": "502",
+      "method": "POST",
+      "route": "/v1/webhooks/deliver",
+      "latencyMs": 1500,
+      "upstream": "hooks.tenant-d.example",
+      "message": "Delivery {evt} to https://{host}/events failed: upstream connect error or disconnect/reset before headers (502), attempt {n}"
+    },
+    {
+      "service": "webhooks",
+      "tenants": [
+        "tenant-a"
+      ],
+      "count": 6,
+      "startHoursAgo": 166,
+      "endHoursAgo": 30,
+      "level": "error",
+      "status": 500,
+      "errorCode": "500",
+      "method": "POST",
+      "route": "/v1/webhooks/deliver",
+      "latencyMs": 80,
+      "message": "Signing delivery {evt} failed",
+      "stack": "com.example.webhooks.signing.SignatureException: key rotation pending\n\tat com.example.webhooks.signing.Signer.sign(Signer.java:58)\n\tat com.example.webhooks.DeliveryWorker.send(DeliveryWorker.java:112)\n\tat com.example.webhooks.DeliveryWorker.run(DeliveryWorker.java:64)"
+    }
+  ],
+  "deploys": [],
+  "expected": {
+    "correlate": {
+      "likelySide": "customer",
+      "stackOwner": null,
+      "affectedTenants": [
+        "tenant-d"
+      ],
+      "beganHoursAgo": [
+        5.2,
+        4.5
+      ]
+    }
+  },
+  "why": "The current failure is tenant-d's own endpoint (outside host, no stack). A webhooks exception with a stack trace exists, but it has appeared about once a day for a week, more than a day before the 502s: a known error, not what changed, and too far back to join the current failure."
+}
