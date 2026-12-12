@@ -1,0 +1,38 @@
+{
+  "id": "h04-delayed-deliveries",
+  "group": "holdout: impact",
+  "title": "Most of one tenant's webhooks arrive, but late",
+  "report": {
+    "tenant": "tenant-d",
+    "service": "webhooks",
+    "sinceMinutes": 1440
+  },
+  "failures": [
+    {
+      "service": "webhooks",
+      "tenants": [
+        "tenant-d"
+      ],
+      "count": 60,
+      "startHoursAgo": 12,
+      "endHoursAgo": 0.3,
+      "level": "warn",
+      "status": 200,
+      "method": "POST",
+      "route": "/v1/webhooks/deliver",
+      "latencyMs": 660000,
+      "hop": "delivery-queue",
+      "message": "Delivered {evt} after 11m delay"
+    }
+  ],
+  "expected": {
+    "scope": "single-tenant",
+    "category": "backlog",
+    "side": "platform",
+    "deployLead": null,
+    "runbook": "webhook-delivery-delays",
+    "impact": "degraded",
+    "priority": "High"
+  },
+  "why": "Like p03, but in a service with normal traffic: deliveries succeed late, so the core function works (degraded, not outage)."
+}

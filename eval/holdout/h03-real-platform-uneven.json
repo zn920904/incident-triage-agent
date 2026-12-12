@@ -1,0 +1,102 @@
+{
+  "id": "h03-real-platform-uneven",
+  "group": "holdout: noise",
+  "title": "A real platform failure that hits one tenant much harder than the others",
+  "report": {
+    "tenant": "tenant-a",
+    "service": "webhooks",
+    "sinceMinutes": 1440
+  },
+  "failures": [
+    {
+      "service": "webhooks",
+      "level": "error",
+      "status": 502,
+      "errorCode": "502",
+      "method": "POST",
+      "route": "/v1/webhooks/deliver",
+      "latencyMs": 1500,
+      "hop": "delivery-queue",
+      "message": "Delivery {evt} failed: upstream edge-gateway reset the connection (502)",
+      "tenants": [
+        "tenant-a"
+      ],
+      "count": 25,
+      "startHoursAgo": 8,
+      "endHoursAgo": 0.3,
+      "upstream": "edge-gateway"
+    },
+    {
+      "service": "webhooks",
+      "level": "error",
+      "status": 502,
+      "errorCode": "502",
+      "method": "POST",
+      "route": "/v1/webhooks/deliver",
+      "latencyMs": 1500,
+      "hop": "delivery-queue",
+      "message": "Delivery {evt} failed: upstream edge-gateway reset the connection (502)",
+      "tenants": [
+        "tenant-b"
+      ],
+      "count": 5,
+      "startHoursAgo": 8,
+      "endHoursAgo": 0.3,
+      "upstream": "edge-gateway"
+    },
+    {
+      "service": "webhooks",
+      "level": "error",
+      "status": 502,
+      "errorCode": "502",
+      "method": "POST",
+      "route": "/v1/webhooks/deliver",
+      "latencyMs": 1500,
+      "hop": "delivery-queue",
+      "message": "Delivery {evt} failed: upstream edge-gateway reset the connection (502)",
+      "tenants": [
+        "tenant-c"
+      ],
+      "count": 4,
+      "startHoursAgo": 8,
+      "endHoursAgo": 0.3,
+      "upstream": "edge-gateway"
+    },
+    {
+      "service": "webhooks",
+      "level": "error",
+      "status": 502,
+      "errorCode": "502",
+      "method": "POST",
+      "route": "/v1/webhooks/deliver",
+      "latencyMs": 1500,
+      "hop": "delivery-queue",
+      "message": "Delivery {evt} failed: upstream edge-gateway reset the connection (502)",
+      "tenants": [
+        "tenant-d"
+      ],
+      "count": 3,
+      "startHoursAgo": 8,
+      "endHoursAgo": 0.3,
+      "upstream": "edge-gateway"
+    }
+  ],
+  "deploys": [
+    {
+      "service": "webhooks",
+      "hoursAgo": 9,
+      "version": "v2.1",
+      "previousVersion": "v2.0"
+    }
+  ],
+  "expected": {
+    "scope": "platform",
+    "category": "upstream_unreachable",
+    "side": "platform",
+    "deployLead": "v2.1",
+    "runbook": "webhook-502-bad-gateway",
+    "impact": "degraded",
+    "priority": "High"
+  },
+  "why": "Every tenant fails through the same internal gateway, just in different amounts. A fix for stray errors must not hide this."
+}

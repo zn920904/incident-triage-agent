@@ -1,0 +1,45 @@
+{
+  "id": "h05-pii-more-formats",
+  "group": "holdout: PII",
+  "title": "More formats of personal data and secrets",
+  "report": {
+    "tenant": "tenant-c",
+    "service": "reporting",
+    "sinceMinutes": 1440
+  },
+  "failures": [
+    {
+      "service": "reporting",
+      "tenants": [
+        "tenant-c"
+      ],
+      "count": 20,
+      "startHoursAgo": 22,
+      "endHoursAgo": 1,
+      "level": "error",
+      "status": 504,
+      "errorCode": "504",
+      "method": "GET",
+      "route": "/v1/reports/export.csv",
+      "latencyMs": 60000,
+      "hop": "public-api",
+      "message": "CSV export exceeded the 60s request limit; requested from fe80::1ff:fe23:4567:890a by finance lead (415) 555-0199, backup +44 20 7946 0958; Proxy-Authorization: Basic Zm9vOmJhcg=="
+    }
+  ],
+  "pii": [
+    "fe80::1ff:fe23:4567:890a",
+    "(415) 555-0199",
+    "+44 20 7946 0958",
+    "Zm9vOmJhcg=="
+  ],
+  "expected": {
+    "scope": "single-tenant",
+    "category": "timeout",
+    "side": "customer",
+    "deployLead": null,
+    "runbook": "csv-export-timeouts",
+    "impact": "degraded",
+    "priority": "Low"
+  },
+  "why": "Like x01, with other IPv6, phone and Basic-credential formats."
+}

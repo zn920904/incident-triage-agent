@@ -1,10 +1,12 @@
 #!/usr/bin/env node
-// Benchmark runner: every incident in eval/incidents gets its own generated logs and deploy history, then the
+// Benchmark runner: every incident in eval/incidents and eval/holdout gets its own generated logs and deploy history, then the
 // deterministic triage pipeline runs against the real servers over stdio and each answer is scored against the
 // expected answer written in the incident file before the first run.
 //   npm run eval                 all incidents
 //   npm run eval -- c01 n02      only incidents whose id starts with these
 // Writes eval/RESULTS.md (summary and every miss) and eval/results.json. No Docker, no Jira account.
+// Two sets, scored apart: incidents/ (the main set) and holdout/ (written before any rule was changed after the
+// baseline, and never used to choose a change: it shows whether a fix holds beyond the cases it was made for).
 //
 // What is evaluated: the deterministic parts (the orchestrator's scope and impact rules, classify_failure,
 // the runbook search, the SLA table, masking). Not evaluated: Claude's own judgement in a conversation.
@@ -24,8 +26,9 @@ const { Client } = require("@modelcontextprotocol/sdk/client/index.js");
 const { StdioClientTransport, getDefaultEnvironment } = require("@modelcontextprotocol/sdk/client/stdio.js");
 const server = (name) => join(REPO, "servers", name, "dist", "index.js");
 const only = process.argv.slice(2);
-const cases = readdirSync(join(HERE, "incidents")).filter((f) => f.endsWith(".json")).sort()
-  .map((f) => JSON.parse(readFileSync(join(HERE, "incidents", f), "utf8")))
+const SETS = ["incidents", "holdout"];
+const cases = SETS.flatMap((set) => readdirSync(join(HERE, set)).filter((f) => f.endsWith(".json")).sort()
+  .map((f) => ({ ...JSON.parse(readFileSync(join(HERE, set, f), "utf8")), set })))
   .filter((c) => !only.length || only.some((p) => c.id.startsWith(p)));
 
 const scratch = mkdtempSync(join(tmpdir(), "triage-eval-"));
@@ -122,7 +125,7 @@ for (const c of cases) {
     runbook: got.runbook === e.runbook,
     priority: got.priority === e.priority,
   };
-  rows.push({ id: c.id, group: c.group, title: c.title, expected: e, got, check, leaked, parity, calls, ms: Date.now() - started });
+  rows.push({ id: c.id, set: c.set, group: c.group, title: c.title, expected: e, got, check, leaked, parity, calls, ms: Date.now() - started });
   const marks = Object.entries(check).map(([key, v]) => `${key} ${v === true ? "ok" : v === "abstain" ? "abstain" : "MISS"}`).join(", ");
   console.log(`${c.id.padEnd(34)} ${marks}${leaked.length ? `, LEAKS ${leaked.length}` : ""}${parity.ok ? "" : ", PARITY"}${got.error ? `, ERROR ${got.error}` : ""}`);
 }
@@ -131,58 +134,58 @@ await jira.close();
 rmSync(scratch, { recursive: true, force: true });
 
 // ── scoring ─────────────────────────────────────────────────────
-const n = rows.length;
 const pct = (a, b) => (b ? `${Math.round((100 * a) / b)}%` : "n/a");
-const count = (key) => rows.filter((r) => r.check[key] === true).length;
-const sideRight = rows.filter((r) => r.check.side === true).length;
-const sideWrong = rows.filter((r) => r.check.side === false).length;
-const sideAbstain = rows.filter((r) => r.check.side === "abstain").length;
-const leadTP = rows.filter((r) => r.expected.deployLead && r.got.deployLead === r.expected.deployLead).length;
-const leadFP = rows.filter((r) => r.got.deployLead && r.got.deployLead !== r.expected.deployLead).length;
-const leadFN = rows.filter((r) => r.expected.deployLead && r.got.deployLead !== r.expected.deployLead).length;
-const leakTotal = rows.reduce((s, r) => s + r.leaked.length, 0);
-const summary = {
-  incidents: n,
-  scope: `${count("scope")}/${n} (${pct(count("scope"), n)})`,
-  category: `${count("category")}/${n} (${pct(count("category"), n)})`,
-  side: `${sideRight} right, ${sideWrong} wrong, ${sideAbstain} abstained (unknown) of ${n}`,
-  deployLead: `precision ${pct(leadTP, leadTP + leadFP)} (${leadTP}/${leadTP + leadFP}), recall ${pct(leadTP, leadTP + leadFN)} (${leadTP}/${leadTP + leadFN}); correct overall ${count("deployLead")}/${n}`,
-  runbook: `${count("runbook")}/${n} (${pct(count("runbook"), n)})`,
-  priority: `${count("priority")}/${n} (${pct(count("priority"), n)})`,
-  piiLeaks: `${leakTotal} distinct raw values in ${rows.filter((r) => r.leaked.length).length} incident(s)`,
-  parity: `${rows.filter((r) => r.parity.ok).length}/${n} identical between the JSONL file and the OCI Logging mock`,
-  toolCalls: `${rows.reduce((s, r) => s + r.calls, 0)} in total; ${Math.round((Date.now() - t0) / 1000)} s for the whole run`,
-};
-console.log("\n" + Object.entries(summary).map(([k, v]) => `${k.padEnd(11)} ${v}`).join("\n"));
+function summarize(rs) {
+  const n = rs.length;
+  const count = (key) => rs.filter((r) => r.check[key] === true).length;
+  const sideRight = rs.filter((r) => r.check.side === true).length;
+  const sideWrong = rs.filter((r) => r.check.side === false).length;
+  const sideAbstain = rs.filter((r) => r.check.side === "abstain").length;
+  const leadTP = rs.filter((r) => r.expected.deployLead && r.got.deployLead === r.expected.deployLead).length;
+  const leadFP = rs.filter((r) => r.got.deployLead && r.got.deployLead !== r.expected.deployLead).length;
+  const leadFN = rs.filter((r) => r.expected.deployLead && r.got.deployLead !== r.expected.deployLead).length;
+  const leakTotal = rs.reduce((t, r) => t + r.leaked.length, 0);
+  return {
+    incidents: n,
+    scope: `${count("scope")}/${n}`,
+    category: `${count("category")}/${n}`,
+    side: `${sideRight} right, ${sideWrong} wrong, ${sideAbstain} abstained`,
+    deployLead: `${count("deployLead")}/${n} (precision ${leadTP}/${leadTP + leadFP}, recall ${leadTP}/${leadTP + leadFN})`,
+    runbook: `${count("runbook")}/${n}`,
+    priority: `${count("priority")}/${n}`,
+    piiLeaks: `${leakTotal} raw value(s) in ${rs.filter((r) => r.leaked.length).length} incident(s)`,
+    parity: `${rs.filter((r) => r.parity.ok).length}/${n}`,
+  };
+}
+const summary = Object.fromEntries(SETS.map((set) => [set, summarize(rows.filter((r) => r.set === set))]).filter(([, v]) => v.incidents));
+for (const [set, sm] of Object.entries(summary)) console.log(`\n${set}\n` + Object.entries(sm).map(([k, v]) => `  ${k.padEnd(11)} ${v}`).join("\n"));
+console.log(`\n${rows.reduce((t, r) => t + r.calls, 0)} tool calls; ${Math.round((Date.now() - t0) / 1000)} s for the whole run`);
 
 const show = (v) => (v === null || v === undefined ? "none" : String(v));
+const LABELS = { scope: "Scope (single tenant vs platform)", category: "Failure category", side: "Likely side (customer vs platform)", deployLead: "Deploy lead", runbook: "Runbook (best match)", priority: "Jira priority (tier and impact)", piiLeaks: "PII leaks", parity: "JSONL vs OCI Logging mock" };
+const cols = Object.keys(summary);
 const misses = rows.flatMap((r) => Object.entries(r.check).filter(([, v]) => v === false).map(([key]) => ({ r, key })));
 const md = `# Benchmark results
 
-Generated by \`npm run eval\` on ${new Date().toISOString().slice(0, 10)}. ${n} synthetic incidents in [incidents/](incidents/), each with its own generated logs and deploy history; the expected answers were written before the first run.
+Generated by \`npm run eval\` on ${new Date().toISOString().slice(0, 10)}. ${rows.length} synthetic incidents in [incidents/](incidents/) and [holdout/](holdout/), each with its own generated logs and deploy history; the expected answers were written before the first run.
+
+The **holdout** set was written after the baseline run and before any rule changed, and was never used to choose a change: it checks whether a fix holds beyond the incidents it was made for.
 
 **What this measures:** the deterministic triage pipeline (the orchestrator's scope and impact rules, \`classify_failure\`, the runbook search, the SLA table, masking) against the real servers over stdio. **What it does not measure:** Claude's own judgement in a conversation; see [DESKTOP_RESULTS.md](../orchestrator/DESKTOP_RESULTS.md) for that. The incidents and the rules have the same author, so trap incidents were added on purpose to look for the rules' weak spots.
 
 ## Summary
 
-| Metric | Result |
-|---|---|
-| Scope (single tenant vs platform) | ${summary.scope} |
-| Failure category | ${summary.category} |
-| Likely side (customer vs platform) | ${summary.side} |
-| Deploy lead | ${summary.deployLead} |
-| Runbook (best match) | ${summary.runbook} |
-| Jira priority (tier and impact) | ${summary.priority} |
-| PII leaks | ${summary.piiLeaks} |
-| Backend parity | ${summary.parity} |
+| Metric | ${cols.map((c) => `${c} (${summary[c].incidents})`).join(" | ")} |
+|---|${cols.map(() => "---").join("|")}|
+${Object.keys(LABELS).map((k) => `| ${LABELS[k]} | ${cols.map((c) => summary[c][k]).join(" | ")} |`).join("\n")}
 
 "Abstained" means \`classify_failure\` answered \`unknown\` for the side: no outside upstream host, no rate limit and no deploy lead to go on. It is counted apart from wrong answers.
 
 ## Every incident
 
-| Incident | Group | Scope | Category | Side | Deploy lead | Runbook | Priority | Leaks |
+| Incident | Set | Scope | Category | Side | Deploy lead | Runbook | Priority | Leaks |
 |---|---|---|---|---|---|---|---|---|
-${rows.map((r) => `| \`${r.id}\` | ${r.group} | ${mark(r, "scope")} | ${mark(r, "category")} | ${mark(r, "side")} | ${mark(r, "deployLead")} | ${mark(r, "runbook")} | ${mark(r, "priority")} | ${r.leaked.length || ""} |`).join("\n")}
+${rows.map((r) => `| \`${r.id}\` | ${r.set} | ${mark(r, "scope")} | ${mark(r, "category")} | ${mark(r, "side")} | ${mark(r, "deployLead")} | ${mark(r, "runbook")} | ${mark(r, "priority")} | ${r.leaked.length || ""} |`).join("\n")}
 
 ## Misses
 
