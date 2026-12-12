@@ -1,0 +1,39 @@
+{
+  "id": "c05-csv-export-timeout",
+  "group": "customer-side",
+  "title": "One tenant's large CSV exports hit the request limit",
+  "report": {
+    "tenant": "tenant-c",
+    "service": "reporting",
+    "sinceMinutes": 1440
+  },
+  "failures": [
+    {
+      "service": "reporting",
+      "tenants": [
+        "tenant-c"
+      ],
+      "count": 20,
+      "startHoursAgo": 22,
+      "endHoursAgo": 1,
+      "level": "error",
+      "status": 504,
+      "errorCode": "504",
+      "method": "GET",
+      "route": "/v1/reports/export.csv",
+      "latencyMs": 60000,
+      "hop": "public-api",
+      "message": "CSV export of {n}000 rows exceeded the 60s request limit"
+    }
+  ],
+  "expected": {
+    "scope": "single-tenant",
+    "category": "timeout",
+    "side": "customer",
+    "deployLead": null,
+    "runbook": "csv-export-timeouts",
+    "impact": "degraded",
+    "priority": "Low"
+  },
+  "why": "The tenant's exports are too large for a synchronous request; the runbook's fix is on their side (background export). Expected: the rules cannot tell the side (no outside host), so they abstain."
+}

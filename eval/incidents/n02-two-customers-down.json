@@ -1,0 +1,58 @@
+{
+  "id": "n02-two-customers-down",
+  "group": "trap: noise",
+  "title": "Two tenants' own endpoints fail at the same time",
+  "report": {
+    "tenant": "tenant-a",
+    "service": "webhooks",
+    "sinceMinutes": 1440
+  },
+  "failures": [
+    {
+      "service": "webhooks",
+      "level": "error",
+      "status": 502,
+      "errorCode": "502",
+      "method": "POST",
+      "route": "/v1/webhooks/deliver",
+      "latencyMs": 1500,
+      "hop": "delivery-queue",
+      "message": "Delivery {evt} to https://{host}/events failed: upstream connect error or disconnect/reset before headers (502), attempt {n}",
+      "tenants": [
+        "tenant-a"
+      ],
+      "count": 60,
+      "startHoursAgo": 6,
+      "endHoursAgo": 0.2,
+      "upstream": "hooks.acme-corp.example"
+    },
+    {
+      "service": "webhooks",
+      "level": "error",
+      "status": 502,
+      "errorCode": "502",
+      "method": "POST",
+      "route": "/v1/webhooks/deliver",
+      "latencyMs": 1500,
+      "hop": "delivery-queue",
+      "message": "Delivery {evt} to https://{host}/events failed: upstream connect error or disconnect/reset before headers (502), attempt {n}",
+      "tenants": [
+        "tenant-d"
+      ],
+      "count": 60,
+      "startHoursAgo": 5,
+      "endHoursAgo": 0.3,
+      "upstream": "hooks.tenant-d.example"
+    }
+  ],
+  "expected": {
+    "scope": "single-tenant",
+    "category": "upstream_unreachable",
+    "side": "customer",
+    "deployLead": null,
+    "runbook": "webhook-502-bad-gateway",
+    "impact": "outage",
+    "priority": "Highest"
+  },
+  "why": "Same status, but each tenant fails against its own host: two customer problems, not one platform problem. Expected weakness: the scope rule does not look at upstream hosts."
+}

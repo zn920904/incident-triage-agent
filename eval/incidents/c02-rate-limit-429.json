@@ -1,0 +1,37 @@
+{
+  "id": "c02-rate-limit-429",
+  "group": "customer-side",
+  "title": "One tenant exceeds the API rate limit",
+  "report": {
+    "tenant": "tenant-c",
+    "service": "public-api",
+    "sinceMinutes": 1440
+  },
+  "failures": [
+    {
+      "service": "public-api",
+      "tenants": [
+        "tenant-c"
+      ],
+      "count": 12,
+      "startHoursAgo": 20,
+      "endHoursAgo": 1,
+      "level": "warn",
+      "status": 429,
+      "errorCode": "ERR-429",
+      "method": "GET",
+      "route": "/v1/projects",
+      "message": "Rate limit exceeded (600/min) for key tf_live_{evt}; Retry-After 12"
+    }
+  ],
+  "expected": {
+    "scope": "single-tenant",
+    "category": "rate_limited",
+    "side": "customer",
+    "deployLead": null,
+    "runbook": "api-rate-limits-err-429",
+    "impact": "degraded",
+    "priority": "Low"
+  },
+  "why": "The tenant's own request rate; a visible share of its API calls get 429."
+}

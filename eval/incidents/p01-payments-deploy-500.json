@@ -1,0 +1,50 @@
+{
+  "id": "p01-payments-deploy-500",
+  "group": "platform",
+  "title": "Payments fail in every tenant right after a deploy",
+  "report": {
+    "tenant": "tenant-b",
+    "service": "payments-api",
+    "sinceMinutes": 1440
+  },
+  "failures": [
+    {
+      "service": "payments-api",
+      "level": "error",
+      "status": 500,
+      "errorCode": "500",
+      "method": "POST",
+      "route": "/v1/payments",
+      "latencyMs": 5200,
+      "hop": "public-api",
+      "message": "ProviderTimeout charging card for billing@{tenant}.example after 5000ms",
+      "tenants": [
+        "tenant-a",
+        "tenant-b",
+        "tenant-c",
+        "tenant-d"
+      ],
+      "count": 10,
+      "startHoursAgo": 20,
+      "endHoursAgo": 0.5
+    }
+  ],
+  "deploys": [
+    {
+      "service": "payments-api",
+      "hoursAgo": 21,
+      "version": "v3.1",
+      "previousVersion": "v3.0"
+    }
+  ],
+  "expected": {
+    "scope": "platform",
+    "category": "timeout",
+    "side": "platform",
+    "deployLead": "v3.1",
+    "runbook": "payments-api-5xx",
+    "impact": "degraded",
+    "priority": "Medium"
+  },
+  "why": "Same failure in all tenants, starting an hour after a payments-api deploy."
+}

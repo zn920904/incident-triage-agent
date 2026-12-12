@@ -1,0 +1,33 @@
+{
+  "id": "u02-disk-warning",
+  "group": "trap: unknown message",
+  "title": "A disk warning that matches no runbook",
+  "report": {
+    "tenant": "tenant-c",
+    "service": "reporting",
+    "sinceMinutes": 1440
+  },
+  "failures": [
+    {
+      "service": "reporting",
+      "tenants": [
+        "tenant-c"
+      ],
+      "count": 10,
+      "startHoursAgo": 12,
+      "endHoursAgo": 0.5,
+      "level": "warn",
+      "message": "export worker disk usage at 9{i}%"
+    }
+  ],
+  "expected": {
+    "scope": "single-tenant",
+    "category": "unknown",
+    "side": "platform",
+    "deployLead": null,
+    "runbook": null,
+    "impact": "degraded",
+    "priority": "Low"
+  },
+  "why": "No category and no runbook fit; the right answer is to say so. Expected weakness: the runbook search always returns its best match, here likely the CSV export runbook."
+}

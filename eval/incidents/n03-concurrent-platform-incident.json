@@ -1,0 +1,67 @@
+{
+  "id": "n03-concurrent-platform-incident",
+  "group": "trap: noise",
+  "title": "A single-tenant webhook problem during a platform payments incident",
+  "report": {
+    "tenant": "tenant-a",
+    "service": "webhooks",
+    "sinceMinutes": 1440
+  },
+  "failures": [
+    {
+      "service": "webhooks",
+      "level": "error",
+      "status": 502,
+      "errorCode": "502",
+      "method": "POST",
+      "route": "/v1/webhooks/deliver",
+      "latencyMs": 1500,
+      "hop": "delivery-queue",
+      "message": "Delivery {evt} to https://{host}/events failed: upstream connect error or disconnect/reset before headers (502), attempt {n}",
+      "tenants": [
+        "tenant-a"
+      ],
+      "count": 50,
+      "startHoursAgo": 6,
+      "endHoursAgo": 0.2,
+      "upstream": "hooks.acme-corp.example"
+    },
+    {
+      "service": "payments-api",
+      "level": "error",
+      "status": 500,
+      "errorCode": "500",
+      "method": "POST",
+      "route": "/v1/payments",
+      "latencyMs": 5200,
+      "hop": "public-api",
+      "message": "ProviderTimeout charging card for billing@{tenant}.example after 5000ms",
+      "tenants": [
+        "tenant-a",
+        "tenant-b",
+        "tenant-c",
+        "tenant-d"
+      ],
+      "count": 10,
+      "startHoursAgo": 20,
+      "endHoursAgo": 0.5
+    }
+  ],
+  "deploys": [
+    {
+      "service": "payments-api",
+      "hoursAgo": 21,
+      "version": "v3.1"
+    }
+  ],
+  "expected": {
+    "scope": "single-tenant",
+    "category": "upstream_unreachable",
+    "side": "customer",
+    "deployLead": null,
+    "runbook": "webhook-502-bad-gateway",
+    "impact": "outage",
+    "priority": "Highest"
+  },
+  "why": "The payments incident is real but unrelated to the webhooks report."
+}

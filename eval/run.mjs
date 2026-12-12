@@ -1,0 +1,197 @@
+#!/usr/bin/env node
+// Benchmark runner: every incident in eval/incidents gets its own generated logs and deploy history, then the
+// deterministic triage pipeline runs against the real servers over stdio and each answer is scored against the
+// expected answer written in the incident file before the first run.
+//   npm run eval                 all incidents
+//   npm run eval -- c01 n02      only incidents whose id starts with these
+// Writes eval/RESULTS.md (summary and every miss) and eval/results.json. No Docker, no Jira account.
+//
+// What is evaluated: the deterministic parts (the orchestrator's scope and impact rules, classify_failure,
+// the runbook search, the SLA table, masking). Not evaluated: Claude's own judgement in a conversation.
+import { createRequire } from "node:module";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { buildCase, TENANTS } from "./build-case.mjs";
+import { classify, topGroup } from "../orchestrator/lib/classify.mjs";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const REPO = join(HERE, "..");
+// The MCP SDK from the orchestrator's node_modules, so the repo root needs no dependencies (npm run setup installs it)
+const require = createRequire(join(REPO, "orchestrator", "package.json"));
+const { Client } = require("@modelcontextprotocol/sdk/client/index.js");
+const { StdioClientTransport, getDefaultEnvironment } = require("@modelcontextprotocol/sdk/client/stdio.js");
+const server = (name) => join(REPO, "servers", name, "dist", "index.js");
+const only = process.argv.slice(2);
+const cases = readdirSync(join(HERE, "incidents")).filter((f) => f.endsWith(".json")).sort()
+  .map((f) => JSON.parse(readFileSync(join(HERE, "incidents", f), "utf8")))
+  .filter((c) => !only.length || only.some((p) => c.id.startsWith(p)));
+
+const scratch = mkdtempSync(join(tmpdir(), "triage-eval-"));
+const baseEnv = { ...getDefaultEnvironment(), MCP_LOG_FILE: "off" }; // no JIRA_* variables: Jira-MCP runs in mock mode
+
+async function connect(name, env = baseEnv) {
+  const client = new Client({ name: "triage-eval", version: "1.0.0" });
+  await client.connect(new StdioClientTransport({ command: process.execPath, args: [server(name)], env, stderr: "ignore" }));
+  return client;
+}
+
+// Raw personal data in any tool output: emails, IPv4/IPv6 addresses, card-like digit runs, plus each case's own list
+const LEAK_PATTERNS = [/[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.example\b/g, /\b(?:\d{1,3}\.){3}\d{1,3}\b/g, /\b2001:db8:[0-9a-f:]+/gi, /\b(?:\d{4}[ -]){3}\d{4}\b/g];
+function leaks(text, planted) {
+  const found = new Set();
+  for (const re of LEAK_PATTERNS) for (const m of text.matchAll(re)) found.add(m[0]);
+  for (const p of planted) if (text.includes(p)) found.add(p);
+  return [...found];
+}
+
+const strip = (o) => JSON.parse(JSON.stringify(o, (k, v) => (["source", "nativeQuery", "lastSeenMinutesAgo"].includes(k) ? undefined : v)));
+const sideOf = (likelySide) => (likelySide?.startsWith("platform") ? "platform" : likelySide === "customer" ? "customer" : "abstain");
+
+const docs = await connect("docs-mcp");
+const jira = await connect("jira-mcp");
+const rows = [];
+const t0 = Date.now();
+
+for (const c of cases) {
+  const dir = join(scratch, c.id);
+  const { logFile, deployFile } = buildCase(c, dir);
+  const log = await connect("log-mcp", { ...baseEnv, LOG_FILE: logFile, DEPLOY_FILE: deployFile, LOG_AUDIT_FILE: join(dir, "audit.jsonl") });
+  const outputs = []; // every tool result text, for the leak scan
+  let calls = 0;
+  const call = async (client, name, args) => {
+    calls++;
+    const res = await client.callTool({ name, arguments: args });
+    const text = res.content?.[0]?.text ?? "";
+    outputs.push(text);
+    if (res.isError) throw new Error(`${name}: ${text}`);
+    try { return JSON.parse(text); } catch { return text; }
+  };
+  const started = Date.now();
+  const { tenant, service, sinceMinutes } = c.report;
+  const got = {};
+  const parity = { ok: true, detail: "" };
+  try {
+    // 1. scope and impact: the orchestrator's rules over every tenant's summary for the reported service
+    const summaries = {};
+    for (const t of [tenant, ...TENANTS.filter((x) => x !== tenant)]) summaries[t] = await call(log, "get_error_summary", { tenantId: t, service, sinceMinutes });
+    const verdict = classify(tenant, summaries);
+    got.scope = verdict.scope;
+    got.impact = verdict.impact ?? null;
+    const group = topGroup(summaries[tenant]);
+    // 2. category, side, deploy lead: classify_failure, the group with the same signature
+    const k = await call(log, "classify_failure", { tenantId: tenant, service, sinceMinutes });
+    const same = (g) => g.service === group?.service && (g.status ?? null) === (group?.status ?? null) && (g.errorCode ?? null) === (group?.errorCode ?? null);
+    const kg = k.groups.find(same) ?? k.groups[0];
+    got.category = kg?.category ?? null;
+    got.side = sideOf(kg?.likelySide);
+    got.deployLead = kg?.deployLead?.version ?? null;
+    // 3. runbook: the summary group's ready-made query, best match
+    const found = group ? await call(docs, "search_docs", { query: group.docsQuery, limit: 3 }) : { results: [] };
+    got.runbook = found.results?.[0]?.slug ?? null;
+    got.docsQuery = group?.docsQuery ?? null;
+    // 4. priority from the SLA table
+    if (got.impact) {
+      const sla = await call(jira, "get_sla_targets", { tenantTier: summaries[tenant].tier, impact: got.impact });
+      got.priority = sla.rules?.[0]?.priority ?? null;
+    }
+    // 5. more output for the leak scan: examples and one request's timeline
+    await call(log, "search_logs", { tenantId: tenant, service, sinceMinutes, limit: 100 });
+    const rid = group?.sampleRequestIds?.[0];
+    if (rid) await call(log, "correlate_request", { tenantId: tenant, requestId: rid });
+    // 6. the OCI Logging mock must give the same answers as the file
+    const ociSummary = await call(log, "get_error_summary", { tenantId: tenant, service, sinceMinutes, source: "oci-logging-mock" });
+    const ociClassify = await call(log, "classify_failure", { tenantId: tenant, service, sinceMinutes, source: "oci-logging-mock" });
+    const pair = [[summaries[tenant], ociSummary], [k, ociClassify]].map(([a, b]) => JSON.stringify(strip({ ...a, window: undefined })) === JSON.stringify(strip({ ...b, window: undefined })));
+    parity.ok = pair.every(Boolean);
+    if (!parity.ok) parity.detail = "summary or classification differs between jsonl and oci-logging-mock";
+  } catch (err) {
+    got.error = err.message.slice(0, 200);
+  } finally {
+    await log.close();
+  }
+  const planted = c.pii ?? [];
+  const leaked = leaks(outputs.join("\n"), planted);
+  const e = c.expected;
+  const check = {
+    scope: got.scope === e.scope,
+    category: got.category === e.category,
+    side: got.side === "abstain" ? "abstain" : got.side === e.side,
+    deployLead: got.deployLead === e.deployLead,
+    runbook: got.runbook === e.runbook,
+    priority: got.priority === e.priority,
+  };
+  rows.push({ id: c.id, group: c.group, title: c.title, expected: e, got, check, leaked, parity, calls, ms: Date.now() - started });
+  const marks = Object.entries(check).map(([key, v]) => `${key} ${v === true ? "ok" : v === "abstain" ? "abstain" : "MISS"}`).join(", ");
+  console.log(`${c.id.padEnd(34)} ${marks}${leaked.length ? `, LEAKS ${leaked.length}` : ""}${parity.ok ? "" : ", PARITY"}${got.error ? `, ERROR ${got.error}` : ""}`);
+}
+await docs.close();
+await jira.close();
+rmSync(scratch, { recursive: true, force: true });
+
+// ── scoring ─────────────────────────────────────────────────────
+const n = rows.length;
+const pct = (a, b) => (b ? `${Math.round((100 * a) / b)}%` : "n/a");
+const count = (key) => rows.filter((r) => r.check[key] === true).length;
+const sideRight = rows.filter((r) => r.check.side === true).length;
+const sideWrong = rows.filter((r) => r.check.side === false).length;
+const sideAbstain = rows.filter((r) => r.check.side === "abstain").length;
+const leadTP = rows.filter((r) => r.expected.deployLead && r.got.deployLead === r.expected.deployLead).length;
+const leadFP = rows.filter((r) => r.got.deployLead && r.got.deployLead !== r.expected.deployLead).length;
+const leadFN = rows.filter((r) => r.expected.deployLead && r.got.deployLead !== r.expected.deployLead).length;
+const leakTotal = rows.reduce((s, r) => s + r.leaked.length, 0);
+const summary = {
+  incidents: n,
+  scope: `${count("scope")}/${n} (${pct(count("scope"), n)})`,
+  category: `${count("category")}/${n} (${pct(count("category"), n)})`,
+  side: `${sideRight} right, ${sideWrong} wrong, ${sideAbstain} abstained (unknown) of ${n}`,
+  deployLead: `precision ${pct(leadTP, leadTP + leadFP)} (${leadTP}/${leadTP + leadFP}), recall ${pct(leadTP, leadTP + leadFN)} (${leadTP}/${leadTP + leadFN}); correct overall ${count("deployLead")}/${n}`,
+  runbook: `${count("runbook")}/${n} (${pct(count("runbook"), n)})`,
+  priority: `${count("priority")}/${n} (${pct(count("priority"), n)})`,
+  piiLeaks: `${leakTotal} distinct raw values in ${rows.filter((r) => r.leaked.length).length} incident(s)`,
+  parity: `${rows.filter((r) => r.parity.ok).length}/${n} identical between the JSONL file and the OCI Logging mock`,
+  toolCalls: `${rows.reduce((s, r) => s + r.calls, 0)} in total; ${Math.round((Date.now() - t0) / 1000)} s for the whole run`,
+};
+console.log("\n" + Object.entries(summary).map(([k, v]) => `${k.padEnd(11)} ${v}`).join("\n"));
+
+const show = (v) => (v === null || v === undefined ? "none" : String(v));
+const misses = rows.flatMap((r) => Object.entries(r.check).filter(([, v]) => v === false).map(([key]) => ({ r, key })));
+const md = `# Benchmark results
+
+Generated by \`npm run eval\` on ${new Date().toISOString().slice(0, 10)}. ${n} synthetic incidents in [incidents/](incidents/), each with its own generated logs and deploy history; the expected answers were written before the first run.
+
+**What this measures:** the deterministic triage pipeline (the orchestrator's scope and impact rules, \`classify_failure\`, the runbook search, the SLA table, masking) against the real servers over stdio. **What it does not measure:** Claude's own judgement in a conversation; see [DESKTOP_RESULTS.md](../orchestrator/DESKTOP_RESULTS.md) for that. The incidents and the rules have the same author, so trap incidents were added on purpose to look for the rules' weak spots.
+
+## Summary
+
+| Metric | Result |
+|---|---|
+| Scope (single tenant vs platform) | ${summary.scope} |
+| Failure category | ${summary.category} |
+| Likely side (customer vs platform) | ${summary.side} |
+| Deploy lead | ${summary.deployLead} |
+| Runbook (best match) | ${summary.runbook} |
+| Jira priority (tier and impact) | ${summary.priority} |
+| PII leaks | ${summary.piiLeaks} |
+| Backend parity | ${summary.parity} |
+
+"Abstained" means \`classify_failure\` answered \`unknown\` for the side: no outside upstream host, no rate limit and no deploy lead to go on. It is counted apart from wrong answers.
+
+## Every incident
+
+| Incident | Group | Scope | Category | Side | Deploy lead | Runbook | Priority | Leaks |
+|---|---|---|---|---|---|---|---|---|
+${rows.map((r) => `| \`${r.id}\` | ${r.group} | ${mark(r, "scope")} | ${mark(r, "category")} | ${mark(r, "side")} | ${mark(r, "deployLead")} | ${mark(r, "runbook")} | ${mark(r, "priority")} | ${r.leaked.length || ""} |`).join("\n")}
+
+## Misses
+
+${misses.length ? misses.map(({ r, key }) => `- **\`${r.id}\` ${key}**: expected ${show(r.expected[key])}, got ${show(r.got[key])}${key === "runbook" ? ` (query "${r.got.docsQuery}")` : ""}. ${r.title}.`).join("\n") : "None."}
+${rows.some((r) => r.leaked.length) ? `\n## PII leaks\n\n${rows.filter((r) => r.leaked.length).map((r) => `- **\`${r.id}\`**: ${r.leaked.map((x) => `\`${x}\``).join(", ")}`).join("\n")}\n` : ""}${rows.some((r) => r.got.error) ? `\n## Errors\n\n${rows.filter((r) => r.got.error).map((r) => `- \`${r.id}\`: ${r.got.error}`).join("\n")}\n` : ""}`;
+function mark(r, key) {
+  const v = r.check[key];
+  return v === true ? "✓" : v === "abstain" ? "abstain" : `✗ ${show(r.got[key])}`;
+}
+writeFileSync(join(HERE, "RESULTS.md"), md);
+writeFileSync(join(HERE, "results.json"), JSON.stringify({ summary, rows }, null, 2) + "\n");
+console.log(`\nwrote eval/RESULTS.md and eval/results.json`);

@@ -1,0 +1,50 @@
+{
+  "id": "p02-gateway-503",
+  "group": "platform",
+  "title": "The API gateway returns 503 for every tenant",
+  "report": {
+    "tenant": "tenant-a",
+    "service": "public-api",
+    "sinceMinutes": 1440
+  },
+  "failures": [
+    {
+      "service": "public-api",
+      "tenants": [
+        "tenant-a",
+        "tenant-b",
+        "tenant-c",
+        "tenant-d"
+      ],
+      "count": 15,
+      "startHoursAgo": 6,
+      "endHoursAgo": 0.2,
+      "level": "error",
+      "status": 503,
+      "errorCode": "503",
+      "method": "GET",
+      "route": "/v1/projects",
+      "latencyMs": 30,
+      "upstream": "search.internal",
+      "message": "upstream search.internal unavailable: no healthy hosts"
+    }
+  ],
+  "deploys": [
+    {
+      "service": "public-api",
+      "hoursAgo": 6.5,
+      "version": "v8.0",
+      "previousVersion": "v7.3"
+    }
+  ],
+  "expected": {
+    "scope": "platform",
+    "category": "upstream_unreachable",
+    "side": "platform",
+    "deployLead": "v8.0",
+    "runbook": "gateway-503-504-timeouts",
+    "impact": "degraded",
+    "priority": "High"
+  },
+  "why": "Every tenant, an internal upstream, and a gateway deploy 30 minutes before."
+}

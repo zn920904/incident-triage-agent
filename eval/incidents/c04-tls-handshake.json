@@ -1,0 +1,39 @@
+{
+  "id": "c04-tls-handshake",
+  "group": "customer-side",
+  "title": "TLS handshake to one tenant's endpoint fails, no HTTP status",
+  "report": {
+    "tenant": "tenant-d",
+    "service": "webhooks",
+    "sinceMinutes": 1440
+  },
+  "failures": [
+    {
+      "service": "webhooks",
+      "tenants": [
+        "tenant-d"
+      ],
+      "count": 20,
+      "startHoursAgo": 8,
+      "endHoursAgo": 0.3,
+      "level": "error",
+      "errorCode": "ERR_TLS_HANDSHAKE",
+      "method": "POST",
+      "route": "/v1/webhooks/deliver",
+      "latencyMs": 120,
+      "upstream": "hooks.tenant-d.example",
+      "hop": "delivery-queue",
+      "message": "TLS handshake with {host}:443 failed: certificate verify failed (unable to get local issuer certificate)"
+    }
+  ],
+  "expected": {
+    "scope": "single-tenant",
+    "category": "upstream_unreachable",
+    "side": "customer",
+    "deployLead": null,
+    "runbook": "tls-handshake-failures",
+    "impact": "degraded",
+    "priority": "High"
+  },
+  "why": "The endpoint cannot be reached securely: an unreachable upstream, on the customer's side. Expected weakness: no HTTP status and no rule for TLS wording."
+}

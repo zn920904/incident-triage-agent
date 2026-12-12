@@ -49,6 +49,7 @@ Done in 13 tool calls. Jira key: INC-7. Nothing was sent.
 | `npm run demo:oci` | The same triage reading the OCI Logging mock; each log result shows the LQL that ran |
 | `npm run demo:elk` | The same triage reading Elasticsearch; needs Docker and the one-time setup in [Elasticsearch (optional)](#elasticsearch-optional) |
 | `npm run test:all` | Every test suite: 185 tests, about 25 s |
+| `npm run eval` | The benchmark: 20 incidents, scored against expected answers ([results](eval/RESULTS.md)) |
 | `npm run install-clients` | Add the four servers to Claude Desktop, Claude Code, Cursor and VS Code (dry run first; see [Installing into MCP clients](#installing-into-mcp-clients)) |
 
 Elasticsearch, real Jira Cloud and the Claude Desktop agent are optional: see [Setup](#setup).
@@ -140,7 +141,24 @@ All logs and tenants are synthetic. No real customer data is used. The simulated
 | Claude Desktop | 7 scenarios with real Jira Cloud: two incidents, a question that is not an incident, an internal overview, a repeat complaint, learnings, and request tracing with classification | [DESKTOP_RESULTS.md](orchestrator/DESKTOP_RESULTS.md) |
 | Security | Each safeguard was removed once to show which test fails without it | [SECURITY_REVIEW.md](docs/SECURITY_REVIEW.md) |
 
-**Not yet run: a benchmark.** A set of simulated incidents (`eval/incidents/`), each with an expected classification, runbook and Jira action, will measure classification accuracy (customer vs. platform), runbook match accuracy, tool calls and time per incident, and PII leakage across many cases rather than a few hand-checked ones.
+### Benchmark
+
+`npm run eval` runs 20 synthetic incidents ([eval/incidents/](eval/incidents/)), each with its own generated logs and deploy history, through the deterministic pipeline: the orchestrator's scope and impact rules, `classify_failure`, the runbook search, the SLA table and masking. The expected answers were written before the first run; 12 of the 20 incidents are traps aimed at the rules' weak spots (deploy timing, noise from other tenants, messages no rule knows, unusual personal data). About 5 s, no Docker or Jira account.
+
+Baseline, first run:
+
+| Metric | Result |
+|---|---|
+| Scope (single tenant vs platform) | 18/20 |
+| Failure category | 19/20 |
+| Likely side (customer vs platform) | 12 right, 0 wrong, 8 abstained |
+| Deploy lead | 20/20 (precision and recall 4/4) |
+| Runbook (best match) | 18/20 |
+| Jira priority | 19/20 |
+| PII leaks | 3 raw values in 1 incident |
+| JSONL vs OCI mock | 20/20 identical |
+
+Every miss, with the expected and actual answer, is in [eval/RESULTS.md](eval/RESULTS.md). Limits: the incidents are synthetic and were written by the author of the rules; the benchmark measures the rules, not Claude's judgement.
 
 ---
 
@@ -176,6 +194,7 @@ incident-triage-agent/
 │   └── learnings/               # per-service notes, reviewed before a model sees them (git-ignored)
 ├── shared/                      # http-transport.ts: one source, copied into each server by scripts/sync-shared.mjs
 ├── scripts/                     # setup, test-all, install.mjs (MCP client installer), seed-elk.mjs, sync-shared, their tests, lab-home.sh
+├── eval/                        # benchmark: incidents/ (cases + expected answers), build-case.mjs, run.mjs, RESULTS.md
 ├── docker-compose.yml           # Elasticsearch, bound to 127.0.0.1
 ├── .env.example                 # ELASTIC_PASSWORD for Docker Compose and the seed script only
 └── README.md
@@ -205,7 +224,7 @@ TypeScript · Node.js · `@modelcontextprotocol/sdk` · Zod · Express · Elasti
 | Structured logging, caching, caller identity, health checks | ✅ |
 | Desktop agent: Project instructions, queue and tenant overviews | ✅ |
 | Desktop scenario results | ✅ |
-| Benchmark + results | ⬜ |
+| Benchmark + results | ✅ baseline |
 
 ---
 

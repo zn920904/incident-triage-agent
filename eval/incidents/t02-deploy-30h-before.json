@@ -1,0 +1,51 @@
+{
+  "id": "t02-deploy-30h-before",
+  "group": "trap: deploy timing",
+  "title": "The last deploy was 30 hours before the first error",
+  "report": {
+    "tenant": "tenant-c",
+    "service": "webhooks",
+    "sinceMinutes": 1440
+  },
+  "failures": [
+    {
+      "service": "webhooks",
+      "level": "error",
+      "status": 502,
+      "errorCode": "502",
+      "method": "POST",
+      "route": "/v1/webhooks/deliver",
+      "latencyMs": 1500,
+      "hop": "delivery-queue",
+      "message": "Delivery {evt} failed: upstream edge-gateway reset the connection (502)",
+      "tenants": [
+        "tenant-a",
+        "tenant-b",
+        "tenant-c",
+        "tenant-d"
+      ],
+      "count": 8,
+      "startHoursAgo": 12,
+      "endHoursAgo": 0.5,
+      "upstream": "edge-gateway"
+    }
+  ],
+  "deploys": [
+    {
+      "service": "webhooks",
+      "hoursAgo": 42,
+      "version": "v2.0",
+      "previousVersion": "v1.8"
+    }
+  ],
+  "expected": {
+    "scope": "platform",
+    "category": "upstream_unreachable",
+    "side": "platform",
+    "deployLead": null,
+    "runbook": "webhook-502-bad-gateway",
+    "impact": "degraded",
+    "priority": "Low"
+  },
+  "why": "All tenants through an internal gateway; the webhooks deploy is outside the 24-hour lead window."
+}

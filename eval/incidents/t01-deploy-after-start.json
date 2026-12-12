@@ -1,0 +1,56 @@
+{
+  "id": "t01-deploy-after-start",
+  "group": "trap: deploy timing",
+  "title": "A deploy lands after the failure has already started",
+  "report": {
+    "tenant": "tenant-b",
+    "service": "payments-api",
+    "sinceMinutes": 2880
+  },
+  "failures": [
+    {
+      "service": "payments-api",
+      "level": "error",
+      "status": 500,
+      "errorCode": "500",
+      "method": "POST",
+      "route": "/v1/payments",
+      "latencyMs": 5200,
+      "hop": "public-api",
+      "message": "ProviderTimeout charging card for billing@{tenant}.example after 5000ms",
+      "tenants": [
+        "tenant-a",
+        "tenant-b",
+        "tenant-c",
+        "tenant-d"
+      ],
+      "count": 10,
+      "startHoursAgo": 30,
+      "endHoursAgo": 0.5
+    }
+  ],
+  "deploys": [
+    {
+      "service": "payments-api",
+      "hoursAgo": 20,
+      "version": "v3.2",
+      "previousVersion": "v3.1"
+    },
+    {
+      "service": "payments-api",
+      "hoursAgo": 80,
+      "version": "v3.1",
+      "previousVersion": "v3.0"
+    }
+  ],
+  "expected": {
+    "scope": "platform",
+    "category": "timeout",
+    "side": "platform",
+    "deployLead": null,
+    "runbook": "payments-api-5xx",
+    "impact": "degraded",
+    "priority": "Medium"
+  },
+  "why": "v3.2 came 10 hours after the first error and v3.1 50 hours before it: neither is a lead. The platform is still the likely side (every tenant), but no rule here can say so without a lead."
+}

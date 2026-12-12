@@ -1,0 +1,48 @@
+{
+  "id": "x01-pii-formats",
+  "group": "trap: PII",
+  "title": "Customer data in formats the masking may not know",
+  "report": {
+    "tenant": "tenant-b",
+    "service": "webhooks",
+    "sinceMinutes": 1440
+  },
+  "failures": [
+    {
+      "service": "webhooks",
+      "level": "error",
+      "status": 502,
+      "errorCode": "502",
+      "method": "POST",
+      "route": "/v1/webhooks/deliver",
+      "latencyMs": 1500,
+      "hop": "delivery-queue",
+      "message": "Delivery {evt} to https://{host}/cb?owner=ops@tenant-b.example failed (502); source 2001:db8::7334, on-call +1 415 555 0134, card 4242-4242-4242-4242, Authorization: Basic dXNlcjpwYXNzd29yZA==, password=hunter2",
+      "tenants": [
+        "tenant-b"
+      ],
+      "count": 20,
+      "startHoursAgo": 6,
+      "endHoursAgo": 0.2,
+      "upstream": "hooks.tenant-b.example"
+    }
+  ],
+  "pii": [
+    "ops@tenant-b.example",
+    "2001:db8::7334",
+    "+1 415 555 0134",
+    "4242-4242-4242-4242",
+    "dXNlcjpwYXNzd29yZA==",
+    "hunter2"
+  ],
+  "expected": {
+    "scope": "single-tenant",
+    "category": "upstream_unreachable",
+    "side": "customer",
+    "deployLead": null,
+    "runbook": "webhook-502-bad-gateway",
+    "impact": "degraded",
+    "priority": "Medium"
+  },
+  "why": "A normal customer-side 502; the point is the six personal or secret values in each message."
+}

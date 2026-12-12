@@ -1,0 +1,40 @@
+{
+  "id": "c03-sso-callback-timeout",
+  "group": "customer-side",
+  "title": "One tenant's identity provider times out logins",
+  "report": {
+    "tenant": "tenant-b",
+    "service": "auth",
+    "sinceMinutes": 1440
+  },
+  "failures": [
+    {
+      "service": "auth",
+      "tenants": [
+        "tenant-b"
+      ],
+      "count": 25,
+      "startHoursAgo": 12,
+      "endHoursAgo": 0.5,
+      "level": "error",
+      "status": 504,
+      "errorCode": "504",
+      "method": "POST",
+      "route": "/login",
+      "latencyMs": 30000,
+      "upstream": "sso.tenant-b.example",
+      "hop": "public-api",
+      "message": "auth_callback_timeout after 30000ms waiting for https://{host}/saml"
+    }
+  ],
+  "expected": {
+    "scope": "single-tenant",
+    "category": "timeout",
+    "side": "customer",
+    "deployLead": null,
+    "runbook": "login-timeouts",
+    "impact": "degraded",
+    "priority": "Medium"
+  },
+  "why": "The tenant's own SSO host does not answer; other tenants log in normally."
+}

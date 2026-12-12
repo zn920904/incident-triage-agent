@@ -1,0 +1,35 @@
+{
+  "id": "p03-queue-backlog",
+  "group": "platform",
+  "title": "The delivery queue backs up for three tenants",
+  "report": {
+    "tenant": "tenant-d",
+    "service": "delivery-queue",
+    "sinceMinutes": 1440
+  },
+  "failures": [
+    {
+      "service": "delivery-queue",
+      "tenants": [
+        "tenant-a",
+        "tenant-b",
+        "tenant-d"
+      ],
+      "count": 10,
+      "startHoursAgo": 10,
+      "endHoursAgo": 0.5,
+      "level": "warn",
+      "message": "delivery_queue_depth={n}00 oldest_message_age={n}s; workers saturated"
+    }
+  ],
+  "expected": {
+    "scope": "platform",
+    "category": "backlog",
+    "side": "platform",
+    "deployLead": null,
+    "runbook": "webhook-delivery-delays",
+    "impact": "degraded",
+    "priority": "High"
+  },
+  "why": "Delays, not losses, in several tenants. Expected weakness: delivery-queue has no normal traffic in the logs, so every record in the window is a warning and the failure rate reads 100% (outage)."
+}

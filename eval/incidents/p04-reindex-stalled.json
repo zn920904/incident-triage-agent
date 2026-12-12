@@ -1,0 +1,44 @@
+{
+  "id": "p04-reindex-stalled",
+  "group": "platform",
+  "title": "Search reindex stalls for every tenant; a deploy comes later",
+  "report": {
+    "tenant": "tenant-c",
+    "service": "search",
+    "sinceMinutes": 2880
+  },
+  "failures": [
+    {
+      "service": "search",
+      "tenants": [
+        "tenant-a",
+        "tenant-b",
+        "tenant-c",
+        "tenant-d"
+      ],
+      "count": 4,
+      "startHoursAgo": 40,
+      "endHoursAgo": 2,
+      "level": "warn",
+      "message": "reindex job products-v9 stopped at 4{i}%; alias still points to products-v8"
+    }
+  ],
+  "deploys": [
+    {
+      "service": "search",
+      "hoursAgo": 6,
+      "version": "v5.0",
+      "previousVersion": "v4.1"
+    }
+  ],
+  "expected": {
+    "scope": "platform",
+    "category": "job_stalled",
+    "side": "platform",
+    "deployLead": null,
+    "runbook": "search-reindex-missing-results",
+    "impact": "degraded",
+    "priority": "Low"
+  },
+  "why": "The job stopped for everyone; the search deploy came 34 hours after it stopped, so it is not a lead."
+}

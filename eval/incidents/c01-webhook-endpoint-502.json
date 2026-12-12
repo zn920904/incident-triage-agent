@@ -1,0 +1,47 @@
+{
+  "id": "c01-webhook-endpoint-502",
+  "group": "customer-side",
+  "title": "One tenant's webhook endpoint returns 502",
+  "report": {
+    "tenant": "tenant-a",
+    "service": "webhooks",
+    "sinceMinutes": 1440
+  },
+  "failures": [
+    {
+      "service": "webhooks",
+      "level": "error",
+      "status": 502,
+      "errorCode": "502",
+      "method": "POST",
+      "route": "/v1/webhooks/deliver",
+      "latencyMs": 1500,
+      "hop": "delivery-queue",
+      "message": "Delivery {evt} to https://{host}/events failed: upstream connect error or disconnect/reset before headers (502), attempt {n}",
+      "tenants": [
+        "tenant-a"
+      ],
+      "count": 60,
+      "startHoursAgo": 6,
+      "endHoursAgo": 0.2,
+      "upstream": "hooks.acme-corp.example"
+    }
+  ],
+  "deploys": [
+    {
+      "service": "webhooks",
+      "hoursAgo": 120,
+      "version": "v1.8"
+    }
+  ],
+  "expected": {
+    "scope": "single-tenant",
+    "category": "upstream_unreachable",
+    "side": "customer",
+    "deployLead": null,
+    "runbook": "webhook-502-bad-gateway",
+    "impact": "outage",
+    "priority": "Highest"
+  },
+  "why": "Only tenant-a fails, against its own endpoint; most of its deliveries in the window fail."
+}

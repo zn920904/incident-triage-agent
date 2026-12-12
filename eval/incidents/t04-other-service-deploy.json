@@ -1,0 +1,50 @@
+{
+  "id": "t04-other-service-deploy",
+  "group": "trap: deploy timing",
+  "title": "Another service was deployed just before the payments failures",
+  "report": {
+    "tenant": "tenant-d",
+    "service": "payments-api",
+    "sinceMinutes": 1440
+  },
+  "failures": [
+    {
+      "service": "payments-api",
+      "level": "error",
+      "status": 500,
+      "errorCode": "500",
+      "method": "POST",
+      "route": "/v1/payments",
+      "latencyMs": 40,
+      "hop": "public-api",
+      "message": "Ledger write failed: ECONNRESET from ledger.internal",
+      "tenants": [
+        "tenant-a",
+        "tenant-b",
+        "tenant-c",
+        "tenant-d"
+      ],
+      "count": 10,
+      "startHoursAgo": 20,
+      "endHoursAgo": 0.5
+    }
+  ],
+  "deploys": [
+    {
+      "service": "public-api",
+      "hoursAgo": 21,
+      "version": "v8.1",
+      "previousVersion": "v8.0"
+    }
+  ],
+  "expected": {
+    "scope": "platform",
+    "category": "upstream_unreachable",
+    "side": "platform",
+    "deployLead": null,
+    "runbook": "payments-api-5xx",
+    "impact": "degraded",
+    "priority": "High"
+  },
+  "why": "A public-api deploy is not a lead for payments-api. The ledger connection resets: an unreachable upstream."
+}

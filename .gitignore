@@ -9,6 +9,7 @@ build/
 !.env.example
 
 # Generated data and local state
+eval/results.json
 data/generated/
 data/sent-emails.jsonl
 esdata/

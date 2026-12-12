@@ -1,0 +1,50 @@
+{
+  "id": "t03-short-window-old-start",
+  "group": "trap: deploy timing",
+  "title": "A 6-hour question about a failure that began 40 hours ago",
+  "report": {
+    "tenant": "tenant-a",
+    "service": "payments-api",
+    "sinceMinutes": 360
+  },
+  "failures": [
+    {
+      "service": "payments-api",
+      "level": "error",
+      "status": 500,
+      "errorCode": "500",
+      "method": "POST",
+      "route": "/v1/payments",
+      "latencyMs": 5200,
+      "hop": "public-api",
+      "message": "ProviderTimeout charging card for billing@{tenant}.example after 5000ms",
+      "tenants": [
+        "tenant-a",
+        "tenant-b",
+        "tenant-c",
+        "tenant-d"
+      ],
+      "count": 30,
+      "startHoursAgo": 40,
+      "endHoursAgo": 0.3
+    }
+  ],
+  "deploys": [
+    {
+      "service": "payments-api",
+      "hoursAgo": 41.5,
+      "version": "v3.3",
+      "previousVersion": "v3.2"
+    }
+  ],
+  "expected": {
+    "scope": "platform",
+    "category": "timeout",
+    "side": "platform",
+    "deployLead": "v3.3",
+    "runbook": "payments-api-5xx",
+    "impact": "degraded",
+    "priority": "High"
+  },
+  "why": "The deploy is 90 minutes before the first error, which is 34 hours before the window opens."
+}
