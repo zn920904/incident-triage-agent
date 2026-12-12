@@ -2,14 +2,18 @@
   "note": "Floors for npm run eval -- --check, which CI runs on every push. Each min is the current count of right answers and each max the current count of wrong ones, so any regression fails the build. Raise a floor when a change makes a score better; never lower one to let a change through.",
   "incidents": {
     "min": {
-      "incidents": 20,
+      "incidents": 30,
       "scope": 20,
       "category": 20,
       "sideRight": 12,
       "deployLead": 20,
       "runbook": 19,
       "priority": 20,
-      "parity": 20
+      "parity": 30,
+      "correlateSide": 8,
+      "stackOwner": 9,
+      "affected": 10,
+      "onset": 8
     },
     "max": {
       "sideWrong": 0,

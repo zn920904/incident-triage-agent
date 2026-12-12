@@ -1,0 +1,59 @@
+{
+  "id": "m01-own-stack-after-deploy",
+  "kind": "correlate",
+  "group": "correlate",
+  "title": "CSV exports fail with a new exception in reporting's code after its deploy",
+  "report": {
+    "tenant": "tenant-c",
+    "service": "reporting",
+    "sinceMinutes": 1440
+  },
+  "failures": [
+    {
+      "service": "reporting",
+      "tenants": [
+        "tenant-a",
+        "tenant-b",
+        "tenant-c",
+        "tenant-d"
+      ],
+      "count": 8,
+      "startHoursAgo": 18,
+      "endHoursAgo": 0.5,
+      "level": "error",
+      "status": 500,
+      "errorCode": "500",
+      "method": "GET",
+      "route": "/v1/reports/export.csv",
+      "latencyMs": 900,
+      "message": "export failed",
+      "stack": "com.example.reporting.export.ExportBufferException: buffer limit 64 MB exceeded\n\tat com.example.reporting.export.CsvWriter.flush(CsvWriter.java:140)\n\tat com.example.reporting.export.ExportJob.write(ExportJob.java:77)\n\tat com.example.reporting.api.ExportController.get(ExportController.java:35)"
+    }
+  ],
+  "deploys": [
+    {
+      "service": "reporting",
+      "hoursAgo": 19,
+      "version": "v2.0",
+      "previousVersion": "v1.9",
+      "summary": "Stream exports through a fixed buffer"
+    }
+  ],
+  "expected": {
+    "correlate": {
+      "likelySide": "platform (deploy lead)",
+      "stackOwner": "reporting",
+      "affectedTenants": [
+        "tenant-a",
+        "tenant-b",
+        "tenant-c",
+        "tenant-d"
+      ],
+      "beganHoursAgo": [
+        18.2,
+        16
+      ]
+    }
+  },
+  "why": "The textbook regression: a new exception in reporting's own code in every tenant, an hour after reporting v2.0."
+}

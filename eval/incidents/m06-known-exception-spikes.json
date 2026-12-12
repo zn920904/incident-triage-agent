@@ -1,0 +1,76 @@
+{
+  "id": "m06-known-exception-spikes",
+  "kind": "correlate",
+  "group": "correlate",
+  "title": "An exception seen once a day jumps to every tenant after auth's deploy",
+  "report": {
+    "tenant": "tenant-a",
+    "service": "auth",
+    "sinceMinutes": 1440
+  },
+  "failures": [
+    {
+      "service": "auth",
+      "tenants": [
+        "tenant-a"
+      ],
+      "count": 6,
+      "startHoursAgo": 166,
+      "endHoursAgo": 30,
+      "level": "error",
+      "status": 500,
+      "errorCode": "500",
+      "method": "POST",
+      "route": "/login",
+      "latencyMs": 100,
+      "message": "token refresh failed",
+      "stack": "com.example.auth.session.TokenRefreshException: refresh token expired\n\tat com.example.auth.session.TokenRefresher.refresh(TokenRefresher.java:52)\n\tat com.example.auth.LoginService.login(LoginService.java:47)\n\tat com.example.auth.api.LoginController.post(LoginController.java:22)"
+    },
+    {
+      "service": "auth",
+      "tenants": [
+        "tenant-a",
+        "tenant-b",
+        "tenant-c",
+        "tenant-d"
+      ],
+      "count": 8,
+      "startHoursAgo": 6,
+      "endHoursAgo": 0.3,
+      "level": "error",
+      "status": 500,
+      "errorCode": "500",
+      "method": "POST",
+      "route": "/login",
+      "latencyMs": 100,
+      "message": "token refresh failed",
+      "stack": "com.example.auth.session.TokenRefreshException: refresh token expired\n\tat com.example.auth.session.TokenRefresher.refresh(TokenRefresher.java:52)\n\tat com.example.auth.LoginService.login(LoginService.java:47)\n\tat com.example.auth.api.LoginController.post(LoginController.java:22)"
+    }
+  ],
+  "deploys": [
+    {
+      "service": "auth",
+      "hoursAgo": 7,
+      "version": "v4.0",
+      "previousVersion": "v3.9",
+      "summary": "Shorter refresh token lifetime"
+    }
+  ],
+  "expected": {
+    "correlate": {
+      "likelySide": "platform (deploy lead)",
+      "stackOwner": "auth",
+      "affectedTenants": [
+        "tenant-a",
+        "tenant-b",
+        "tenant-c",
+        "tenant-d"
+      ],
+      "beganHoursAgo": [
+        6.2,
+        5
+      ]
+    }
+  },
+  "why": "Trap: the exception is not new (once a day for a week, in one tenant), but its rate jumped from about one a day to every tenant an hour after auth v4.0. A known exception whose rate jumps is what changed; its code (auth) is the owner."
+}

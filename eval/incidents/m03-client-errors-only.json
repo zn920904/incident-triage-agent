@@ -1,0 +1,39 @@
+{
+  "id": "m03-client-errors-only",
+  "kind": "correlate",
+  "group": "correlate",
+  "title": "tenant-c is rate limited: 429s, no 5xx",
+  "report": {
+    "tenant": "tenant-c",
+    "service": "public-api",
+    "sinceMinutes": 1440
+  },
+  "failures": [
+    {
+      "service": "public-api",
+      "tenants": [
+        "tenant-c"
+      ],
+      "count": 30,
+      "startHoursAgo": 20,
+      "endHoursAgo": 0.5,
+      "level": "warn",
+      "status": 429,
+      "errorCode": "ERR-429",
+      "method": "GET",
+      "route": "/v1/projects",
+      "latencyMs": 5,
+      "message": "Rate limit exceeded (600/min); Retry-After 12"
+    }
+  ],
+  "deploys": [],
+  "expected": {
+    "correlate": {
+      "likelySide": "customer",
+      "stackOwner": null,
+      "affectedTenants": [],
+      "beganHoursAgo": null
+    }
+  },
+  "why": "About 10 % of public-api requests are rejected with 429 and none fail: client errors, the customer's side, and no failure period."
+}

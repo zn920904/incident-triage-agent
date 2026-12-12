@@ -1,0 +1,77 @@
+{
+  "id": "m05-slow-before-the-deploy",
+  "kind": "correlate",
+  "group": "correlate",
+  "title": "search slows down, then a deploy, then 500s with a new exception",
+  "report": {
+    "tenant": "tenant-b",
+    "service": "search",
+    "sinceMinutes": 1440
+  },
+  "failures": [
+    {
+      "service": "search",
+      "tenants": [
+        "tenant-a",
+        "tenant-b",
+        "tenant-c",
+        "tenant-d"
+      ],
+      "count": 10,
+      "startHoursAgo": 10,
+      "endHoursAgo": 0.5,
+      "level": "warn",
+      "status": 200,
+      "method": "GET",
+      "route": "/v1/search",
+      "latencyMs": 8000,
+      "message": "search took 8 s"
+    },
+    {
+      "service": "search",
+      "tenants": [
+        "tenant-a",
+        "tenant-b",
+        "tenant-c",
+        "tenant-d"
+      ],
+      "count": 6,
+      "startHoursAgo": 5,
+      "endHoursAgo": 0.3,
+      "level": "error",
+      "status": 500,
+      "errorCode": "500",
+      "method": "GET",
+      "route": "/v1/search",
+      "latencyMs": 10000,
+      "message": "query timed out",
+      "stack": "com.example.search.QueryTimeoutException: shard 3 did not answer in 10 s\n\tat com.example.search.engine.ShardRouter.collect(ShardRouter.java:120)\n\tat com.example.search.engine.QueryExecutor.run(QueryExecutor.java:58)\n\tat com.example.search.api.SearchController.get(SearchController.java:27)"
+    }
+  ],
+  "deploys": [
+    {
+      "service": "search",
+      "hoursAgo": 6,
+      "version": "v5.0",
+      "previousVersion": "v4.9",
+      "summary": "New shard router"
+    }
+  ],
+  "expected": {
+    "correlate": {
+      "likelySide": "platform",
+      "stackOwner": "search",
+      "affectedTenants": [
+        "tenant-a",
+        "tenant-b",
+        "tenant-c",
+        "tenant-d"
+      ],
+      "beganHoursAgo": [
+        10.5,
+        9
+      ]
+    }
+  },
+  "why": "Trap: the failure began about 10 hours ago as a slowdown; the 500s are its later stage. v5.0 came 4 hours after the slowdown began, so it is not a lead for this failure. The right answer: platform (search's own code), no deploy lead, began when it got slow."
+}

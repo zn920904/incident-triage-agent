@@ -1,0 +1,75 @@
+{
+  "id": "m07-customer-failure-beside-a-platform-one",
+  "kind": "correlate",
+  "group": "correlate",
+  "title": "tenant-a's own endpoint fails while other tenants hit a new platform exception",
+  "report": {
+    "tenant": "tenant-a",
+    "service": "webhooks",
+    "sinceMinutes": 1440
+  },
+  "failures": [
+    {
+      "service": "webhooks",
+      "tenants": [
+        "tenant-a"
+      ],
+      "count": 30,
+      "startHoursAgo": 6,
+      "endHoursAgo": 0.2,
+      "level": "error",
+      "status": 502,
+      "errorCode": "502",
+      "latencyMs": 1500,
+      "upstream": "hooks.acme.example",
+      "message": "Delivery {evt} to https://{host}/events failed: upstream connect error (502)",
+      "method": "POST",
+      "route": "/v1/webhooks/deliver"
+    },
+    {
+      "service": "webhooks",
+      "tenants": [
+        "tenant-b",
+        "tenant-c",
+        "tenant-d"
+      ],
+      "count": 4,
+      "startHoursAgo": 6,
+      "endHoursAgo": 0.5,
+      "level": "error",
+      "status": 500,
+      "errorCode": "500",
+      "latencyMs": 80,
+      "message": "signing failed",
+      "method": "POST",
+      "route": "/v1/webhooks/deliver",
+      "stack": "com.example.webhooks.signing.SignatureException: no active key\n\tat com.example.webhooks.signing.Signer.sign(Signer.java:58)\n\tat com.example.webhooks.DeliveryWorker.send(DeliveryWorker.java:112)\n\tat com.example.webhooks.DeliveryWorker.run(DeliveryWorker.java:64)"
+    }
+  ],
+  "deploys": [
+    {
+      "service": "webhooks",
+      "hoursAgo": 7,
+      "version": "v2.0",
+      "previousVersion": "v1.9",
+      "summary": "Rotate signing keys"
+    }
+  ],
+  "expected": {
+    "correlate": {
+      "likelySide": "customer",
+      "stackOwner": "webhooks",
+      "affectedTenants": [
+        "tenant-a",
+        "tenant-b",
+        "tenant-c",
+        "tenant-d"
+      ],
+      "beganHoursAgo": [
+        6.2,
+        5.4
+      ]
+    }
+  },
+  "why": "Trap: two failures at once. tenant-a's are 502s against its own endpoint with no stack; the new SignatureException after webhooks v2.0 is in the other three tenants and never in tenant-a. Asked about tenant-a's report, the answer is the customer's side (and the platform exception is a separate finding)."
+}

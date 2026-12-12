@@ -1,0 +1,59 @@
+{
+  "id": "m04-stack-in-queue-code",
+  "kind": "correlate",
+  "group": "correlate",
+  "title": "webhooks return 500 because delivery-queue's client throws after its deploy",
+  "report": {
+    "tenant": "tenant-a",
+    "service": "webhooks",
+    "sinceMinutes": 1440
+  },
+  "failures": [
+    {
+      "service": "webhooks",
+      "tenants": [
+        "tenant-a",
+        "tenant-b",
+        "tenant-c",
+        "tenant-d"
+      ],
+      "count": 6,
+      "startHoursAgo": 12,
+      "endHoursAgo": 0.5,
+      "level": "error",
+      "status": 500,
+      "errorCode": "500",
+      "latencyMs": 200,
+      "message": "delivery ack failed",
+      "method": "POST",
+      "route": "/v1/webhooks/deliver",
+      "stack": "com.example.delivery.DeliveryAckException: ack timeout on partition 7\n\tat com.example.delivery.client.QueueClient.ack(QueueClient.java:63)\n\tat com.example.delivery.client.QueueClient.commit(QueueClient.java:88)\n\tat com.example.webhooks.DeliveryWorker.run(DeliveryWorker.java:64)"
+    }
+  ],
+  "deploys": [
+    {
+      "service": "delivery-queue",
+      "hoursAgo": 13,
+      "version": "v2.1",
+      "previousVersion": "v2.0",
+      "summary": "Shorter ack timeout"
+    }
+  ],
+  "expected": {
+    "correlate": {
+      "likelySide": "platform",
+      "stackOwner": "delivery-queue",
+      "affectedTenants": [
+        "tenant-a",
+        "tenant-b",
+        "tenant-c",
+        "tenant-d"
+      ],
+      "beganHoursAgo": [
+        12.2,
+        10
+      ]
+    }
+  },
+  "why": "The failing service is webhooks, the code that throws is delivery-queue's, which was deployed an hour before."
+}

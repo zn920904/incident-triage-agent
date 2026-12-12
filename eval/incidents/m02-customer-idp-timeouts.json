@@ -1,0 +1,45 @@
+{
+  "id": "m02-customer-idp-timeouts",
+  "kind": "correlate",
+  "group": "correlate",
+  "title": "tenant-d's SSO identity provider times out",
+  "report": {
+    "tenant": "tenant-d",
+    "service": "auth",
+    "sinceMinutes": 1440
+  },
+  "failures": [
+    {
+      "service": "auth",
+      "tenants": [
+        "tenant-d"
+      ],
+      "count": 15,
+      "startHoursAgo": 8,
+      "endHoursAgo": 0.3,
+      "level": "error",
+      "status": 504,
+      "errorCode": "504",
+      "method": "POST",
+      "route": "/login",
+      "latencyMs": 30000,
+      "upstream": "sso.tenant-d.example",
+      "message": "auth_callback_timeout after 30000ms waiting for https://{host}/saml"
+    }
+  ],
+  "deploys": [],
+  "expected": {
+    "correlate": {
+      "likelySide": "customer",
+      "stackOwner": null,
+      "affectedTenants": [
+        "tenant-d"
+      ],
+      "beganHoursAgo": [
+        8.2,
+        7.4
+      ]
+    }
+  },
+  "why": "Handled timeouts against the tenant's own identity provider (outside host), no stack, one tenant."
+}

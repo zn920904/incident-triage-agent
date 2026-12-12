@@ -1,0 +1,40 @@
+{
+  "id": "m09-stray-known-errors",
+  "kind": "correlate",
+  "group": "correlate",
+  "title": "Nothing is failing now: one old exception, about once a day",
+  "report": {
+    "tenant": "tenant-b",
+    "service": "payments-api",
+    "sinceMinutes": 1440
+  },
+  "failures": [
+    {
+      "service": "payments-api",
+      "tenants": [
+        "tenant-b"
+      ],
+      "count": 7,
+      "startHoursAgo": 166,
+      "endHoursAgo": 2,
+      "level": "error",
+      "status": 500,
+      "errorCode": "500",
+      "method": "POST",
+      "route": "/v1/payments",
+      "latencyMs": 60,
+      "message": "receipt rendering failed",
+      "stack": "java.lang.NullPointerException: receipt is null\n\tat com.example.payments.receipt.ReceiptRenderer.render(ReceiptRenderer.java:57)\n\tat com.example.payments.ChargeService.capture(ChargeService.java:97)\n\tat com.example.payments.api.PaymentsController.create(PaymentsController.java:41)"
+    }
+  ],
+  "deploys": [],
+  "expected": {
+    "correlate": {
+      "likelySide": "unknown",
+      "stackOwner": null,
+      "affectedTenants": [],
+      "beganHoursAgo": null
+    }
+  },
+  "why": "Trap: a single error about once a day for a week, same stack every time. That is background noise: no failure began, no tenant is affected. The right answer has no failure period."
+}

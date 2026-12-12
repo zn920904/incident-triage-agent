@@ -51,7 +51,7 @@ Done in 13 tool calls. Jira key: INC-7. Nothing was sent.
 | `npm run demo:oci` | The same triage reading the OCI Logging mock; each log result shows the LQL that ran |
 | `npm run demo:elk` | The same triage reading Elasticsearch; needs Docker and the one-time setup in [Elasticsearch (optional)](#elasticsearch-optional) |
 | `npm run test:all` | Every test suite: 225 tests, about 25 s |
-| `npm run eval` | The benchmark: 26 incidents (20 main, 5 holdout, 1 regression), scored against expected answers ([results](eval/RESULTS.md)); add `-- --check` to fail on any regression, as CI does |
+| `npm run eval` | The benchmark: 40 incidents (30 main, 9 holdout, 1 regression), scored against expected answers ([results](eval/RESULTS.md)); add `-- --check` to fail on any regression, as CI does |
 | `npm run install-clients` | Add the four servers to Claude Desktop, Claude Code, Cursor and VS Code (dry run first; see [Installing into MCP clients](#installing-into-mcp-clients)) |
 
 Elasticsearch, real Jira Cloud and the Claude Desktop agent are optional: see [Setup](#setup).
@@ -154,7 +154,7 @@ All logs and tenants are synthetic. No real customer data is used. The simulated
 
 ### Benchmark
 
-`npm run eval` runs 20 synthetic incidents ([eval/incidents/](eval/incidents/)) plus 5 holdout incidents, each with its own generated logs and deploy history, through the deterministic pipeline: the orchestrator's scope and impact rules, `classify_failure`, the runbook search, the SLA table and masking. The expected answers were written before the first run; 12 of the 20 incidents are traps aimed at the rules' weak spots (deploy timing, noise from other tenants, messages no rule knows, unusual personal data). About 10 s, no Docker or Jira account.
+`npm run eval` runs 20 synthetic triage incidents ([eval/incidents/](eval/incidents/)) plus 5 holdout incidents (and the `correlate_metrics` incidents below), each with its own generated logs and deploy history, through the deterministic pipeline: the orchestrator's scope and impact rules, `classify_failure`, the runbook search, the SLA table and masking. The expected answers were written before the first run; 12 of the 20 incidents are traps aimed at the rules' weak spots (deploy timing, noise from other tenants, messages no rule knows, unusual personal data). About 15 s for all 40, no Docker or Jira account.
 
 The first run's misses led to five rule changes (noise thresholds and separate customer endpoints for scope, TLS and certificate failures, warnings capped at degraded impact, postmortems skipped as runbooks, three more PII formats). Before any change, 5 **holdout** incidents ([eval/holdout/](eval/holdout/)) were written and committed; they were never used to choose a change, so they show whether the fixes hold beyond the incidents that prompted them.
 
@@ -170,6 +170,19 @@ The first run's misses led to five rule changes (noise thresholds and separate c
 | JSONL vs OCI mock | 20/20 identical | 5/5 |
 
 "Before" is [eval/baseline.json](eval/baseline.json), saved from the first run. The remaining miss is a known limit: the runbook search always returns its best match, so a disk warning with no fitting runbook gets the closest one. Every result and every change is in [eval/RESULTS.md](eval/RESULTS.md).
+
+#### correlate_metrics
+
+Fourteen more incidents score `correlate_metrics` ([eval/incidents/](eval/incidents/) `m01`–`m10`, holdout `h06`–`h09`): its verdict (`platform (deploy lead)`, `platform`, `customer` or `unknown`, exact match), the service whose code threw the new exception, the tenants with at least 3 5xx, and whether the failure's start falls in the stated range. The holdout incidents were committed first; then the main set was written with traps aimed at the rules' known weak spots, and run once before any rule changed.
+
+| Metric | Main set (10), first run | Holdout (4), first run |
+|---|---|---|
+| Verdict | 8/10 | 4/4 |
+| Owner of the new stack trace | 9/10 | 4/4 |
+| Affected tenants | 10/10 | 4/4 |
+| When the failure began | 8/10 | 4/4 |
+
+The five misses are four traps: a slowdown that began before a deploy, with 500s only after it (the rule dates the failure from the first 5xx, so the later deploy looks like a lead); a known exception whose rate jumped after a deploy (only new fingerprints count); one tenant's own-endpoint failure next to a new platform exception in the other tenants (the verdict does not depend on which tenant asked); and a single stray error about once a day (counted as a failure period).
 
 **Regression gate.** CI runs `npm run eval -- --check`, which fails if any score drops below its floor in [eval/gate.json](eval/gate.json) (each floor is the current score). Removing each fix in turn showed one gap: no incident needed the noise threshold on its own, because the stray errors in the noise traps also went to outside hosts. A regression incident ([eval/regression/](eval/regression/)) now covers it: two stray errors through the same internal host as the real failure. Limits: the incidents are synthetic and were written by the author of the rules; the benchmark measures the rules, not Claude's judgement.
 

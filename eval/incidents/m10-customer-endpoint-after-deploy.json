@@ -1,0 +1,53 @@
+{
+  "id": "m10-customer-endpoint-after-deploy",
+  "kind": "correlate",
+  "group": "correlate",
+  "title": "tenant-b's endpoint fails an hour after a webhooks deploy",
+  "report": {
+    "tenant": "tenant-b",
+    "service": "webhooks",
+    "sinceMinutes": 1440
+  },
+  "failures": [
+    {
+      "service": "webhooks",
+      "tenants": [
+        "tenant-b"
+      ],
+      "count": 20,
+      "startHoursAgo": 5,
+      "endHoursAgo": 0.3,
+      "level": "error",
+      "status": 502,
+      "errorCode": "502",
+      "latencyMs": 1500,
+      "upstream": "hooks.tenant-b.example",
+      "message": "Delivery {evt} to https://{host}/events failed: upstream connect error (502)",
+      "method": "POST",
+      "route": "/v1/webhooks/deliver"
+    }
+  ],
+  "deploys": [
+    {
+      "service": "webhooks",
+      "hoursAgo": 6,
+      "version": "v2.2",
+      "previousVersion": "v2.1",
+      "summary": "Retry with jitter"
+    }
+  ],
+  "expected": {
+    "correlate": {
+      "likelySide": "customer",
+      "stackOwner": null,
+      "affectedTenants": [
+        "tenant-b"
+      ],
+      "beganHoursAgo": [
+        5.2,
+        4.6
+      ]
+    }
+  },
+  "why": "A deploy shortly before is a coincidence here: one tenant, its own outside endpoint, no stack. The outside host should outweigh the deploy."
+}

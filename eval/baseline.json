@@ -1,5 +1,5 @@
 {
-  "note": "Scores of the first run, before any rule was changed (main set: commit fa8cf29; holdout: commit fde96d9). Saved once from that run's results.json; npm run eval never changes it.",
+  "note": "Scores of the first run, before any rule was changed (main set: commit fa8cf29; holdout: commit fde96d9). Saved once from that run's results.json; npm run eval never changes it. The correlate_metrics scores (correlateSide, stackOwner, affected, onset, and the rows of the correlate incidents m01-m10 and h06-h09) were added from the first run with those incidents, before any correlate_metrics rule changed.",
   "summary": {
     "incidents": {
       "incidents": 20,
@@ -10,7 +10,11 @@
       "runbook": "18/20",
       "priority": "19/20",
       "piiLeaks": "3 raw value(s) in 1 incident(s)",
-      "parity": "20/20"
+      "parity": "20/20",
+      "correlateSide": "8/10",
+      "stackOwner": "9/10",
+      "affected": "10/10",
+      "onset": "8/10"
     },
     "holdout": {
       "incidents": 5,
@@ -21,7 +25,11 @@
       "runbook": "5/5",
       "priority": "4/5",
       "piiLeaks": "4 raw value(s) in 1 incident(s)",
-      "parity": "5/5"
+      "parity": "5/5",
+      "correlateSide": "4/4",
+      "stackOwner": "4/4",
+      "affected": "4/4",
+      "onset": "4/4"
     }
   },
   "rows": {
@@ -308,6 +316,132 @@
         "+44 20 7946 0958",
         "Zm9vOmJhcg=="
       ]
+    },
+    "m01-own-stack-after-deploy": {
+      "check": {
+        "correlateSide": true,
+        "stackOwner": true,
+        "affected": true,
+        "onset": true
+      },
+      "leaked": []
+    },
+    "m02-customer-idp-timeouts": {
+      "check": {
+        "correlateSide": true,
+        "stackOwner": true,
+        "affected": true,
+        "onset": true
+      },
+      "leaked": []
+    },
+    "m03-client-errors-only": {
+      "check": {
+        "correlateSide": true,
+        "stackOwner": true,
+        "affected": true,
+        "onset": true
+      },
+      "leaked": []
+    },
+    "m04-stack-in-queue-code": {
+      "check": {
+        "correlateSide": true,
+        "stackOwner": true,
+        "affected": true,
+        "onset": true
+      },
+      "leaked": []
+    },
+    "m05-slow-before-the-deploy": {
+      "check": {
+        "correlateSide": false,
+        "stackOwner": true,
+        "affected": true,
+        "onset": false
+      },
+      "leaked": []
+    },
+    "m06-known-exception-spikes": {
+      "check": {
+        "correlateSide": true,
+        "stackOwner": false,
+        "affected": true,
+        "onset": true
+      },
+      "leaked": []
+    },
+    "m07-customer-failure-beside-a-platform-one": {
+      "check": {
+        "correlateSide": false,
+        "stackOwner": true,
+        "affected": true,
+        "onset": true
+      },
+      "leaked": []
+    },
+    "m08-library-stack-after-deploy": {
+      "check": {
+        "correlateSide": true,
+        "stackOwner": true,
+        "affected": true,
+        "onset": true
+      },
+      "leaked": []
+    },
+    "m09-stray-known-errors": {
+      "check": {
+        "correlateSide": true,
+        "stackOwner": true,
+        "affected": true,
+        "onset": false
+      },
+      "leaked": []
+    },
+    "m10-customer-endpoint-after-deploy": {
+      "check": {
+        "correlateSide": true,
+        "stackOwner": true,
+        "affected": true,
+        "onset": true
+      },
+      "leaked": []
+    },
+    "h06-stack-in-another-service": {
+      "check": {
+        "correlateSide": true,
+        "stackOwner": true,
+        "affected": true,
+        "onset": true
+      },
+      "leaked": []
+    },
+    "h07-slow-without-errors": {
+      "check": {
+        "correlateSide": true,
+        "stackOwner": true,
+        "affected": true,
+        "onset": true
+      },
+      "leaked": []
+    },
+    "h08-known-exception-and-customer-endpoint": {
+      "check": {
+        "correlateSide": true,
+        "stackOwner": true,
+        "affected": true,
+        "onset": true
+      },
+      "leaked": []
+    },
+    "h09-deploy-after-the-start": {
+      "check": {
+        "correlateSide": true,
+        "stackOwner": true,
+        "affected": true,
+        "onset": true
+      },
+      "leaked": []
     }
   }
 }
