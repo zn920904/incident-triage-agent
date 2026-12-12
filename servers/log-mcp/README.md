@@ -11,10 +11,11 @@ Phase 1 (this version) reads synthetic logs from a local JSONL file. Elasticsear
 | `search_logs` | tool | One tenant's logs, newest first. Filters: service, level / minimum level, HTTP status, error code, free text, time window. Returns masked records and redaction counts. |
 | `get_error_summary` | tool | One tenant's errors in a window, grouped by service + status + error code: count, first/last seen, top routes, sample message, request IDs, and `docsQuery` for the runbook search. |
 | `get_tenant_risk` | tool | Every tenant in one call, ranked by error rate: record and error counts, 5xx count, top error, minutes since the latest error, and `sharedFailures` (the same failure in two or more tenants). Counts only, no log text. `as_of` is the newest log in the source. |
+| `list_deploys` | tool | Deploys in a window, newest first: service, version, previous version, status (`succeeded` or `rolled_back`), one-line summary, `minutesAgo`. Platform history, no tenant data. `service` must be one that has deploys (an enum built from the history). |
 | `logs://sources` | resource | Configured source, known tenants, data time range, masking rules |
 | `logs://tenants/{tenantId}/recent-errors` | resource template | Error summary for the last 24 hours; listable, with tenant completion |
 
-All three tools are marked `readOnlyHint`.
+All four tools are marked `readOnlyHint`. Every time window is capped at 7 days by the schema (`sinceMinutes` 1–10080).
 
 ## Design choices
 
@@ -27,7 +28,7 @@ All three tools are marked `readOnlyHint`.
 
 ## Sample data
 
-`npm run generate` writes about 7,000 records covering the last 7 days for tenant-a..d: normal traffic plus the incidents behind INC-4..9 (webhook 502s and login 504s for tenant-a, payments 500 for all tenants, a stalled reindex for tenant-b, CSV export 504s and rate limits for tenant-c, a delivery backlog for tenant-d). Messages contain fake PII (`.example` emails, documentation IP ranges, test card numbers, fake keys) on purpose. The output is git-ignored; regenerate it when the data is older than the window you query.
+`npm run generate` writes about 7,000 records covering the last 7 days for tenant-a..d: normal traffic plus the incidents behind INC-4..9 (webhook 502s and login 504s for tenant-a, payments 500 for all tenants, a stalled reindex for tenant-b, CSV export 504s and rate limits for tenant-c, a delivery backlog for tenant-d). Messages contain fake PII (`.example` emails, documentation IP ranges, test card numbers, fake keys) on purpose. It also writes `deploys.jsonl` next to the log file (`DEPLOY_FILE` overrides the path): six deploys, including payments-api v2.3 just before the payments 500s begin, and others with no errors after them, so a deploy near an incident is a lead rather than proof. The output is git-ignored; regenerate it when the data is older than the window you query.
 
 ## Setup
 
@@ -35,7 +36,7 @@ All three tools are marked `readOnlyHint`.
 npm install
 npm run build
 npm run generate  # sample logs in ../../data/generated/
-npm test          # 33 tests: masking, leak scan, tenant isolation, literal text search, summary, tenant risk, audit, HTTP transport, stdout protocol check, stdio end-to-end
+npm test          # 36 tests: masking, leak scan, tenant isolation, literal text search, summary, tenant risk, deploy history, audit, HTTP transport, stdout protocol check, stdio end-to-end
 npm run inspect   # MCP Inspector
 ```
 

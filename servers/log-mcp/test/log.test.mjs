@@ -2,7 +2,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -10,6 +10,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { maskDeep, maskText } from "../dist/pii.js";
 import { JsonlLogSource } from "../dist/sources/jsonl.js";
 import { LogService, loadTenants, resolveWindow } from "../dist/logs.js";
+import { DeployHistory } from "../dist/deploys.js";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const TENANTS = resolve(ROOT, "..", "..", "data", "tenants.json");
@@ -165,6 +166,36 @@ test("tenant risk on an empty window explains why", async () => {
   assert.match(r.hint, /newest log in the source/);
 });
 
+// ── deploy history ─────────────────────────────────────────────
+test("deploys: newest first, filtered by service and window, no tenant data", async () => {
+  const history = DeployHistory.fromFile(join(dir, "deploys.jsonl"));
+  assert.deepEqual(history.services(), ["auth", "edge-gateway", "payments-api", "public-api", "search", "webhooks"]);
+  const week = history.list(last(10_080));
+  assert.equal(week.count, 6);
+  assert.ok(week.deploys.every((d, i, a) => i === 0 || a[i - 1].at >= d.at)); // newest first
+  assert.ok(!/tenant|@|req_/.test(JSON.stringify(week))); // platform history only
+  const pay = history.list(last(10_080), "payments-api");
+  assert.deepEqual(pay.deploys.map((d) => [d.version, d.previousVersion, d.status]), [["v2.3", "v2.2", "succeeded"]]);
+  assert.equal(history.list(last(60), "payments-api").count, 0);
+  assert.match(history.list(last(60), "payments-api").hint, /Widen sinceMinutes/);
+});
+
+test("deploys: payments-api v2.3 lands before the first payments 500 in every tenant", async () => {
+  const deployAt = DeployHistory.fromFile(join(dir, "deploys.jsonl")).list(last(10_080), "payments-api").deploys[0].at;
+  for (const tenantId of ["tenant-a", "tenant-b", "tenant-c", "tenant-d"]) {
+    const errors = await logs.search({ tenantId, service: "payments-api", status: 500, window: last(10_080), limit: 100 });
+    assert.ok(errors.total > 0);
+    assert.ok(errors.records.every((r) => r.timestamp > deployAt), tenantId);
+  }
+});
+
+test("deploys: a missing or damaged file gives an empty history, not a crash", () => {
+  assert.equal(DeployHistory.fromFile(join(dir, "no-such-file.jsonl")).list(last(10_080)).count, 0);
+  const bad = join(dir, "bad-deploys.jsonl");
+  writeFileSync(bad, '{"timestamp":"2026-01-01T00:00:00Z","service":"Bad Name","version":"1","previousVersion":"0","status":"succeeded","summary":"x"}\nnot json\n');
+  assert.deepEqual(DeployHistory.fromFile(bad).services(), []);
+});
+
 // ── end to end over stdio ──────────────────────────────────────
 test("MCP server: tools, resources, validation and masking over stdio", async () => {
   const env = { ...process.env, LOG_FILE: logFile, LOG_AUDIT_FILE: auditFile, TENANTS_FILE: TENANTS };
@@ -173,7 +204,13 @@ test("MCP server: tools, resources, validation and masking over stdio", async ()
   const call = async (name, args) => client.callTool({ name, arguments: args });
   try {
     const tools = (await client.listTools()).tools;
-    assert.deepEqual(tools.map((t) => t.name).sort(), ["get_error_summary", "get_tenant_risk", "search_logs"]);
+    assert.deepEqual(tools.map((t) => t.name).sort(), ["get_error_summary", "get_tenant_risk", "list_deploys", "search_logs"]);
+    const deploys = JSON.parse((await call("list_deploys", { service: "payments-api", sinceMinutes: 10_080 })).content[0].text);
+    assert.equal(deploys.deploys[0].version, "v2.3");
+    const unknownService = await call("list_deploys", { service: "billing" }).catch((e) => e); // not in the enum built from the history
+    assert.match(String(unknownService.message ?? unknownService.content?.[0]?.text), /-32602|Input validation/);
+    const tooWide = await call("list_deploys", { sinceMinutes: 20_000 }).catch((e) => e); // over the 7-day cap
+    assert.match(String(tooWide.message ?? tooWide.content?.[0]?.text), /-32602|Input validation/);
     assert.ok(tools.every((t) => t.annotations?.readOnlyHint === true));
 
     const summary = JSON.parse((await call("get_error_summary", { tenantId: "TENANT-A" })).content[0].text); // case-insensitive

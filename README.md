@@ -52,11 +52,11 @@ The [triage orchestrator](orchestrator/README.md) runs these steps as a script a
 
 ## MCP servers
 
-Target: **20 tools, 7 resources.**
+Target: **21 tools, 7 resources** (19 tools built; the two marked "with ELK" come with Elasticsearch).
 
 | Server | Tools | Resources |
 |---|---|---|
-| **Log-MCP** (phase 1 ✅) | `search_logs`, `get_error_summary`, `get_tenant_risk` ✅; `correlate_request`, `classify_failure` (with ELK) | `logs://tenants/{tenantId}/recent-errors`, `logs://sources` |
+| **Log-MCP** (phase 1 ✅) | `search_logs`, `get_error_summary`, `get_tenant_risk`, `list_deploys` ✅; `correlate_request`, `classify_failure` (with ELK) | `logs://tenants/{tenantId}/recent-errors`, `logs://sources` |
 | **Jira-MCP** ✅ | `search_issues`, `get_issue`, `get_sla_targets`, `get_queue_health`, `create_bug`, `add_comment` | `jira://issues/{key}`, `jira://sla-policy` |
 | **Docs-MCP** ✅ | `search_docs`, `get_doc`, `list_docs`, `suggest_related_docs` | `docs://index`, `docs://{slug}` |
 | **Email-MCP** ✅ | `list_contacts`, `list_templates`, `draft_email`, `send_email`, `discard_draft` | `email://templates` |

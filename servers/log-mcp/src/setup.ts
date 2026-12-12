@@ -6,6 +6,7 @@ import { loadConfig } from "./config.js";
 import { LogService, loadTenants } from "./logs.js";
 import { JsonlLogSource } from "./sources/jsonl.js";
 import { registerTools } from "./tools.js";
+import { DeployHistory } from "./deploys.js";
 import { registerResources } from "./resources.js";
 
 export const NAME = "log-mcp";
@@ -16,10 +17,11 @@ export async function setup() {
   if (!existsSync(cfg.logFile)) throw new Error(`log file not found: ${cfg.logFile}. Run "npm run generate" first.`);
   const source = new JsonlLogSource(cfg.logFile);
   const logs = new LogService(source, loadTenants(cfg.tenantsFile), cfg.auditFile);
+  const deploys = DeployHistory.fromFile(cfg.deployFile);
   const s = await source.stats();
   return {
     register(server: McpServer) {
-      registerTools(server, logs);
+      registerTools(server, logs, undefined, deploys);
       registerResources(server, logs);
     },
     health: async () => { // the source answers and still holds records; counts only, no log content

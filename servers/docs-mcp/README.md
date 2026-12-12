@@ -7,7 +7,7 @@ MCP server that lets Claude search and read the team's runbooks, postmortems and
 | Name | Kind | What it does |
 |---|---|---|
 | `search_docs` | tool | BM25F search with optional filters (type, service, exact error code). Returns summaries, scores, matched fields and terms. |
-| `get_doc` | tool | One document: metadata, related slugs, link (if configured) and the full Markdown body |
+| `get_doc` | tool | One document: metadata, related slugs, link (if configured) and its Markdown body, at most 120 lines per call. `start` and `lines` page through longer documents; `next` gives the line to start from when more remain. |
 | `list_docs` | tool | All documents grouped by type, with counts per service |
 | `suggest_related_docs` | tool | Author-chosen related docs first, then docs that share tags or services. Reports broken `related` links. |
 | `docs://index` | resource | Every document with its summary, as JSON |

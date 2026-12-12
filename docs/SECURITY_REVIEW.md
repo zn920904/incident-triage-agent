@@ -61,8 +61,17 @@ Each change was reverted afterwards.
 ## Not changed
 
 - **Annotations.** `readOnlyHint` describes a tool to the client; it does not enforce anything. The read-only servers are read-only because no handler writes. Jira and email writes need approval for each call in the client.
-- **Deploy history.** The sample logs mention deploys only inside messages (`after deploy v2.3`), and `search_logs` with `text: "deploy"` finds them. A separate deploys tool waits for a log source with structured deploy events.
+
+## Bounded reads
+
+Every read has a size limit set in the schema, so one call cannot return an unbounded amount of text:
+
+| Tool | Limit | Over the limit |
+|---|---|---|
+| `search_logs`, `get_error_summary`, `get_tenant_risk`, `list_deploys` | window at most 7 days (`sinceMinutes` ≤ 10080); `search_logs` at most 100 records | JSON-RPC -32602 before the handler runs |
+| `get_doc` | at most 120 body lines per call; `start` and `next` page through the rest | -32602 for `lines` over 120; a tool error naming the valid range for `start` past the end |
+| `list_deploys` | `service` must be one that has deploys (enum built from the history) | -32602 listing the valid services |
 
 ## Test counts after this review
 
-Log-MCP 33, Docs-MCP 26, Jira-MCP 30, Email-MCP 27, orchestrator 6: 122 in total.
+Log-MCP 36, Docs-MCP 26, Jira-MCP 30, Email-MCP 27, orchestrator 6: 125 in total.

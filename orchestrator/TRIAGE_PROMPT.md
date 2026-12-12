@@ -40,7 +40,7 @@ Tenant B (tenant-b) reports that some payments fail with a 500 error. Triage it 
 | Check | Expected |
 |---|---|
 | Compare | `get_tenant_risk`: payments-api 500 is in `sharedFailures` for all four tenants |
-| Classification | platform, since the v2.3 deploy |
+| Classification | platform; `list_deploys` for payments-api shows v2.3 about two days ago, before the first 500, named as a lead rather than the proven cause |
 | Runbook | `payments-api-5xx` (and possibly the payments outage postmortem) |
 | Jira | finds the existing unresolved payments bug and **comments** on it; no new bug |
 | Email | Lena Fischer; professional × degraded → next update within 4 hours |

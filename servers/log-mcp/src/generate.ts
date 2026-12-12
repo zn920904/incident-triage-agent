@@ -2,11 +2,13 @@
 // Scenarios mirror the Jira incidents INC-4..9; error codes match docs-mcp's runbooks.
 // Messages deliberately contain fake PII (.example emails, documentation IP ranges, test card numbers,
 // fake tokens) so the masking can be tested. Nothing here is real customer data.
+// Also writes the deploy history (deploys.jsonl next to the log file, or --deploys-out <file>).
 // Usage: npm run generate [-- --out <file>] [-- --end <ISO time>]
 import { mkdirSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { loadConfig } from "./config.js";
 import type { LogRecord } from "./sources/types.js";
+import type { DeployRecord } from "./deploys.js";
 
 const arg = (name: string) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : undefined; };
 const out = arg("out") ?? loadConfig().logFile;
@@ -93,3 +95,18 @@ records.sort((a, b) => a.timestamp.localeCompare(b.timestamp));
 mkdirSync(dirname(out), { recursive: true });
 writeFileSync(out, records.map((r) => JSON.stringify(r)).join("\n") + "\n");
 process.stderr.write(`Wrote ${records.length} log records (${at(7 * 24 * HOUR)} .. ${end.toISOString()}) to ${out}\n`);
+
+// Deploy history. Fixed offsets, no random numbers, so the log records above stay exactly as before.
+// payments-api v2.3 lands just before INC-5's 500s begin (they start within the last 48 hours);
+// the others are deploys with no errors after them, so a deploy near an incident is not proof on its own.
+const deployOut = arg("deploys-out") ?? join(dirname(out), "deploys.jsonl");
+const deploys: DeployRecord[] = [
+  { timestamp: at(150 * HOUR), service: "auth", version: "v3.4", previousVersion: "v3.3", status: "succeeded", summary: "Rotate the session signing key on a schedule" },
+  { timestamp: at(120 * HOUR), service: "webhooks", version: "v1.8", previousVersion: "v1.7", status: "succeeded", summary: "Log the upstream status on every delivery attempt" },
+  { timestamp: at(96 * HOUR), service: "edge-gateway", version: "v5.12", previousVersion: "v5.11", status: "succeeded", summary: "Raise the idle connection timeout from 60s to 75s" },
+  { timestamp: at(48 * HOUR + 20 * 60_000), service: "payments-api", version: "v2.3", previousVersion: "v2.2", status: "succeeded", summary: "Switch to the payment provider's v4 client with a 5s request timeout" },
+  { timestamp: at(30 * HOUR), service: "public-api", version: "v7.3", previousVersion: "v7.2", status: "rolled_back", summary: "Paginate /v1/projects by cursor (rolled back after a failed smoke test)" },
+  { timestamp: at(6 * HOUR), service: "search", version: "v4.1", previousVersion: "v4.0", status: "succeeded", summary: "Show the reindex progress in the admin panel" },
+];
+writeFileSync(deployOut, deploys.map((d) => JSON.stringify(d)).join("\n") + "\n");
+process.stderr.write(`Wrote ${deploys.length} deploy records to ${deployOut}\n`);

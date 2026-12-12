@@ -1,11 +1,12 @@
-// MCP tools: search_logs and get_error_summary (tenant-scoped, masked text only) and get_tenant_risk
-// (counts for every tenant, no log text).
+// MCP tools: search_logs and get_error_summary (tenant-scoped, masked text only), get_tenant_risk
+// (counts for every tenant, no log text) and list_deploys (platform deploy history, no tenant data).
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { logger, runtime as defaultRuntime } from "./runtime.js";
 import type { ToolRuntime } from "./shared/observability.js";
 import { LogService, UnknownTenantError, resolveWindow } from "./logs.js";
 import { LEVELS, TENANT_ID, TenantRequiredError } from "./sources/types.js";
+import { DeployHistory } from "./deploys.js";
 
 const ok = (data: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] });
 const fail = (text: string) => ({ isError: true, content: [{ type: "text" as const, text }] });
@@ -25,7 +26,7 @@ const READ_ONLY = { readOnlyHint: true, destructiveHint: false, openWorldHint: f
 const MASKING = "PII (emails, IPs, tokens, API keys, card numbers) is replaced with placeholders such as [EMAIL] before results are returned.";
 
 // runtime can be injected by tests; production uses the default (rate limits, structured logs, caller identity)
-export function registerTools(server: McpServer, logs: LogService, runtime: ToolRuntime = defaultRuntime): void {
+export function registerTools(server: McpServer, logs: LogService, runtime: ToolRuntime = defaultRuntime, deploys = new DeployHistory([])): void {
   const { logged } = runtime;
   const tenantId = z.string().trim().toLowerCase().regex(TENANT_ID, "Tenant IDs look like tenant-a").describe("Tenant to query, e.g. tenant-a. Every query covers exactly one tenant.");
   const window = {
@@ -85,5 +86,22 @@ export function registerTools(server: McpServer, logs: LogService, runtime: Tool
     },
     logged("get_tenant_risk", async ({ service, sinceMinutes, from, to }) =>
       guarded(() => logs.tenantRisk(resolveWindow({ sinceMinutes, from, to }), service)))
+  );
+
+  // ── list_deploys ──────────────────────────────────────────────
+  // The service list comes from the deploy history, so a call can only name a service that has deploys
+  const known = deploys.services();
+  const deployService = known.length > 0
+    ? z.enum(known as [string, ...string[]]).describe(`Only this service: ${known.join(", ")}`)
+    : z.string().trim().toLowerCase().max(50).describe("Only this service");
+  server.registerTool(
+    "list_deploys",
+    {
+      description: "Deploys in a time window, newest first: service, version, previous version, status (succeeded or rolled_back), a one-line summary and minutesAgo. Platform history, not tenant data. Use it when a failure starts suddenly or appears in several tenants: compare the first error's time with the deploys of that service. A deploy shortly before the first error is a lead, not proof; say so.",
+      annotations: READ_ONLY,
+      inputSchema: { service: deployService.optional(), ...window },
+    },
+    logged("list_deploys", async ({ service, sinceMinutes, from, to }) =>
+      guarded(async () => deploys.list(resolveWindow({ sinceMinutes, from, to }), service)))
   );
 }

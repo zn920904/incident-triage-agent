@@ -199,6 +199,23 @@ test("MCP server: tools, resources and errors over stdio", async () => {
     const search = JSON.parse((await client.callTool({ name: "search_docs", arguments: { query: "webhook 502" } })).content[0].text);
     assert.equal(search.results[0].slug, "webhook-502-bad-gateway");
 
+    // get_doc pages the body: at most 120 lines per call, with the next start when more remain
+    const whole = JSON.parse((await client.callTool({ name: "get_doc", arguments: { slug: "webhook-502-bad-gateway" } })).content[0].text);
+    const total = whole.lines.total;
+    assert.deepEqual(whole.lines, { start: 1, end: total, total });
+    assert.equal(whole.next, undefined);
+    const page1 = JSON.parse((await client.callTool({ name: "get_doc", arguments: { slug: "webhook-502-bad-gateway", lines: 5 } })).content[0].text);
+    assert.deepEqual([page1.lines.start, page1.lines.end, page1.next], [1, 5, 6]);
+    assert.match(page1.note, new RegExp(`^${total - 5} more lines: call again with start 6$`));
+    const page2 = JSON.parse((await client.callTool({ name: "get_doc", arguments: { slug: "webhook-502-bad-gateway", start: 6 } })).content[0].text);
+    assert.equal(page1.content + "\n" + page2.content, whole.content); // the pages join back into the whole body
+    const pastEnd = await client.callTool({ name: "get_doc", arguments: { slug: "webhook-502-bad-gateway", start: 999 } });
+    assert.equal(pastEnd.isError, true);
+    assert.match(pastEnd.content[0].text, /start must be between 1 and/);
+    // over the cap: refused by the schema before the handler runs (JSON-RPC -32602)
+    const tooMany = await client.callTool({ name: "get_doc", arguments: { slug: "webhook-502-bad-gateway", lines: 500 } }).catch((e) => e);
+    assert.match(String(tooMany.message ?? tooMany.content?.[0]?.text), /-32602|Input validation/);
+
     const missing = await client.callTool({ name: "get_doc", arguments: { slug: "nope" } });
     assert.equal(missing.isError, true);
     const traversal = await client.callTool({ name: "get_doc", arguments: { slug: "../../etc/passwd" } });
