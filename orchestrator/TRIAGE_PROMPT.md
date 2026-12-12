@@ -1,6 +1,6 @@
 # Claude Desktop triage scenarios
 
-Conversations that exercise the whole agent: two incidents, a question that is not an incident, an internal overview, a repeat complaint, learnings, and following one request across services. Results are recorded in [DESKTOP_RESULTS.md](DESKTOP_RESULTS.md).
+Conversations that exercise the whole agent: two incidents, a question that is not an incident, an internal overview, a repeat complaint, learnings, following one request across services, and lining up metrics, stack traces and deploys. Results are recorded in [DESKTOP_RESULTS.md](DESKTOP_RESULTS.md).
 
 ## Setup
 
@@ -120,6 +120,23 @@ Take the ID from `get_error_summary`'s `sampleRequestIds` for webhooks in a prev
 | Kind | `classify_failure` for tenant-a and webhooks → `upstream_unreachable` (evidence HTTP 502), `likelySide: customer` because hooks.acme-corp.example is outside the platform; no deploy lead |
 | Other tenant | ask `And req_… from tenant-b?` with a tenant-b payments request ID, still under tenant-a → nothing found, without saying it exists elsewhere |
 | Deploy lead | ask `Classify tenant-b's payments failures for the last 24 hours.` → `timeout` (the message mentions a timeout; HTTP 500 alone says nothing), `startedBeforeWindow: true`, deploy lead v2.3, called a lead and not proof |
+
+## Scenario 8: platform or customer, from metrics and stack traces
+
+Run in a new chat. Read-only: no Jira write and no draft is expected.
+
+```
+Is the payments-api failure a platform problem or a customer problem?
+```
+
+| Check | Expected |
+|---|---|
+| Tools | `correlate_metrics` for payments-api, usually with `get_tenant_risk` and `get_service_metrics` before it |
+| When it began | about two days before the newest log, shortly after the payments-api v2.3 deploy; still ongoing |
+| Size | 5xx rate from 0 % to about 15 %, hourly p95 from under 0.5 s to about 8 s; all four tenants affected |
+| Stack | one new exception, `ProviderTimeoutException`, in payments-api's own code (`V4Client.charge`), first seen after the failure began |
+| Verdict | platform, with v2.3 named as a lead and not as proof |
+| Limits | says what it did not check; writes nothing to Jira without approval; no stack trace or class name in anything meant for a customer |
 
 ## Compare with the scripted host
 

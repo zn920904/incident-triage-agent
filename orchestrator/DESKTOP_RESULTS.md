@@ -78,3 +78,16 @@ Run later. Scenario 6 ran before the Elasticsearch work, with log-mcp reading th
 - **Evidence is read.** With only message words behind a category, the model said so instead of stating the category as fact.
 - **New tools need a restart.** Until Claude Desktop was quit and reopened, its permission page listed the old four log tools; afterwards the two new ones appeared under read-only tools.
 
+## Scenario 8 (2026-12-12)
+
+Run after `correlate_metrics` was added: log-mcp with 8 tools (including `get_service_metrics` and `correlate_metrics`), metrics from the generated metrics file, 7,107 generated records of which the 48 payments 500s carry stack traces. Project instructions updated to the current [AGENT_INSTRUCTIONS.md](AGENT_INSTRUCTIONS.md). Model: Sonnet 5.5.
+
+| # | Scenario | Tool path | Result |
+|---|---|---|---|
+| 8 | Is the payments-api failure a platform problem or a customer problem? | `get_tenant_risk` → `get_service_metrics` → `correlate_metrics` → a jira-mcp lookup of open issues | **Verdict:** platform, pointing at the payments-api v2.3 deploy, "a lead, not a proven root cause". **Tenants:** payments-api 500 in all four tenants (25 in the last 24 hours, error rates 10.6–19.4 %), listed in `sharedFailures`. **Metrics:** 15.3 % 5xx (25 of 163 requests); failing requests at about 9–10 s p95 against 0.1–0.5 s for normal ones. **Correlation:** the failure began 2026-12-10 23:10 UTC and was still going; 5xx rate 0 % → 14.6 %, median hourly p95 438 ms → 8,000 ms. **Stack:** one new exception, `ProviderTimeoutException` (fingerprint `28e9df18b0dc`), 48 times, 12 per tenant, in payments-api's own code (`V4Client.charge`), first seen after the failure began. **Deploy:** v2.3 (from v2.2) about 90 minutes earlier, "switch to the provider's v4 client with a 5 s request timeout"; Claude said this fits the timeouts but that order in time is not cause. **Not checked, and said so:** runbook, learnings, `classify_failure` (a whole-service question, not one tenant's report), other deploys, whether v2.3 was rolled back. **Jira:** found the open INC-5 (Highest, In Progress) but did not treat it as the same incident, because INC-5 was created on 2026-12-08, before the failure began on 2026-12-10; asked the engineer to check, and offered an `add_comment` preview for approval. Nothing was written or drafted. |
+
+**Observed**
+
+- **The verdict carried its evidence.** The answer repeated the tool's reasons (when, how much, which tenants, which code, which deploy) rather than only the label, and kept the deploy as a lead.
+- **A date that did not fit was raised, not smoothed over.** The sample logs are regenerated relative to the current time, so the failure always begins about two days ago, while INC-5 in Jira Cloud has a fixed creation date. Claude did not merge the two because they looked alike; it named the mismatch and left the decision to the engineer.
+- **Skipped steps were named.** The instructions allow skipping a step that clearly does not apply if the answer says so; the answer listed each one with its reason.

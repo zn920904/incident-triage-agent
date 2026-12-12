@@ -87,7 +87,7 @@ flowchart TB
 6. **Jira**: comment on an open issue that covers the failure, or file a bug whose priority comes from the SLA policy; each write is previewed first and made only after approval (Jira-MCP).
 7. **Reply**: draft the customer email from a template; it is sent only after a person approves it (Email-MCP).
 
-The [triage orchestrator](orchestrator/README.md) is a scripted host that runs the core of this workflow against all four servers with fixed rules (`npm run demo`, `npm run demo:platform`); it classifies with its own rules in `lib/classify.mjs` and does not call `correlate_request` or `classify_failure`. In Claude Desktop, a Claude Project runs the same workflow with [AGENT_INSTRUCTIONS.md](orchestrator/AGENT_INSTRUCTIONS.md) as its instructions; [TRIAGE_PROMPT.md](orchestrator/TRIAGE_PROMPT.md) has seven scenarios to run against it.
+The [triage orchestrator](orchestrator/README.md) is a scripted host that runs the core of this workflow against all four servers with fixed rules (`npm run demo`, `npm run demo:platform`); it classifies with its own rules in `lib/classify.mjs` and does not call `correlate_request`, `classify_failure` or `correlate_metrics`. In Claude Desktop, a Claude Project runs the same workflow with [AGENT_INSTRUCTIONS.md](orchestrator/AGENT_INSTRUCTIONS.md) as its instructions; [TRIAGE_PROMPT.md](orchestrator/TRIAGE_PROMPT.md) has eight scenarios to run against it.
 
 ---
 
@@ -143,7 +143,7 @@ All logs and tenants are synthetic. No real customer data is used. The simulated
 | Automated tests | **216 passing** across 6 suites: log-mcp 87, docs-mcp 34, jira-mcp 38, email-mcp 27, orchestrator 14, repo scripts 16. Unit, integration and stdio end-to-end tests, a stdout protocol check per server, and query-parity tests that compare every log and metric backend with the file it reads | `npm run test:all` |
 | Live Elasticsearch | 5 checks: same records and summaries as the file for every tenant, the reader's limits, PII fields not searchable | `npm run test:live` in `servers/log-mcp` (needs Docker) |
 | Scripted triage | Single-tenant (webhooks 502): single-tenant, outage, runbook `webhook-502-bad-gateway`, Highest bug, draft to the on-call lead, 13 tool calls. Platform-wide (payments 500): all 4 tenants, degraded, comment on the existing bug, 12 tool calls. About 1 s each. The same verdict from the file, the OCI Logging mock and Elasticsearch | `npm run demo`, `npm run demo:platform`, `npm run demo:oci`, `npm run demo:elk` |
-| Claude Desktop | 7 scenarios with real Jira Cloud: two incidents, a question that is not an incident, an internal overview, a repeat complaint, learnings, and request tracing with classification | [DESKTOP_RESULTS.md](orchestrator/DESKTOP_RESULTS.md) |
+| Claude Desktop | 8 scenarios with real Jira Cloud: two incidents, a question that is not an incident, an internal overview, a repeat complaint, learnings, request tracing with classification, and platform-or-customer from metrics, stack traces and deploys | [DESKTOP_RESULTS.md](orchestrator/DESKTOP_RESULTS.md) |
 | Security | Each safeguard was removed once to show which test fails without it | [SECURITY_REVIEW.md](docs/SECURITY_REVIEW.md) |
 | CI | Every push and pull request: install from lock files, shared-file check, all 216 tests, and the benchmark with a regression gate; no secrets or Docker needed | [.github/workflows/ci.yml](.github/workflows/ci.yml) |
 
@@ -189,7 +189,7 @@ incident-triage-agent/
 │   ├── triage.mjs
 │   ├── lib/classify.mjs         # single-tenant vs platform, impact from failure rate, runbook choice
 │   ├── AGENT_INSTRUCTIONS.md    # Claude Project instructions for the Desktop agent
-│   ├── TRIAGE_PROMPT.md         # seven Claude Desktop scenarios
+│   ├── TRIAGE_PROMPT.md         # eight Claude Desktop scenarios
 │   └── DESKTOP_RESULTS.md       # results of those scenarios
 ├── docs/
 │   ├── kb/                      # runbooks/, postmortems/, faq/ (Markdown + YAML frontmatter)
