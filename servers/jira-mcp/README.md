@@ -42,13 +42,13 @@ npm run inspect         # MCP Inspector
 
 Create the API token at https://id.atlassian.com/manage-profile/security/api-tokens and put it only in `.env`.
 
-Claude Desktop (`claude_desktop_config.json`), with absolute paths:
+Claude Desktop (`claude_desktop_config.json`), with absolute paths. `npm run install-clients` in the repo root writes this entry for you (and for Claude Code, Cursor and VS Code); see the root README. By hand, use the full path of `node` (`which node`): a desktop app does not have your shell's `PATH`, so a bare `"node"` may not be found or may be a different version.
 
 ```json
 {
   "mcpServers": {
     "jira": {
-      "command": "node",
+      "command": "/ABS/PATH/TO/node",
       "args": ["--env-file-if-exists=/ABS/PATH/servers/jira-mcp/.env", "/ABS/PATH/servers/jira-mcp/dist/index.js"]
     }
   }

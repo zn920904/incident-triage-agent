@@ -56,13 +56,13 @@ npm run inspect   # MCP Inspector
 | `OUTBOX_FILE` | `<repo>/data/generated/sent-emails.jsonl` | Mock delivery |
 | `EMAIL_AUDIT_FILE` | `<repo>/data/generated/email-audit.jsonl` | Audit log |
 
-Claude Desktop (`claude_desktop_config.json`), with absolute paths:
+Claude Desktop (`claude_desktop_config.json`), with absolute paths. `npm run install-clients` in the repo root writes this entry for you (and for Claude Code, Cursor and VS Code); see the root README. By hand, use the full path of `node` (`which node`): a desktop app does not have your shell's `PATH`, so a bare `"node"` may not be found or may be a different version.
 
 ```json
 {
   "mcpServers": {
     "email-mcp": {
-      "command": "node",
+      "command": "/ABS/PATH/TO/node",
       "args": ["/ABS/PATH/servers/email-mcp/dist/index.js"]
     }
   }

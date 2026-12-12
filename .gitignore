@@ -12,6 +12,13 @@ build/
 data/generated/
 data/sent-emails.jsonl
 esdata/
+data/learnings/
+
+# MCP client configs written by scripts/install.mjs hold machine-specific paths
+.mcp.json
+.mcp.json.bak-*
+.vscode/mcp.json
+.vscode/mcp.json.bak-*
 
 # Logs and OS files
 *.log

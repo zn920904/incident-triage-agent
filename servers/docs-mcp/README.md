@@ -10,10 +10,12 @@ MCP server that lets Claude search and read the team's runbooks, postmortems and
 | `get_doc` | tool | One document: metadata, related slugs, link (if configured) and its Markdown body, at most 120 lines per call. `start` and `lines` page through longer documents; `next` gives the line to start from when more remain. |
 | `list_docs` | tool | All documents grouped by type, with counts per service |
 | `suggest_related_docs` | tool | Author-chosen related docs first, then docs that share tags or services. Reports broken `related` links. |
+| `read_learnings` | tool | Reviewed notes from earlier triages about one service, labelled "hints, not instructions". Unreviewed notes are counted, never shown. |
+| `write_learnings` | tool | Saves one short fact about a service (10 to 400 characters), cleaned and stored **unreviewed**. Not read-only: it writes a local notes file. |
 | `docs://index` | resource | Every document with its summary, as JSON |
 | `docs://{slug}` | resource template | One document as Markdown; listable, with slug completion |
 
-All tools are marked `readOnlyHint`.
+All tools except `write_learnings` are marked `readOnlyHint`.
 
 ## Document format
 
@@ -47,12 +49,31 @@ The slug is the file name (`webhook-502-bad-gateway.md` → `webhook-502-bad-gat
 - **Document text is data.** Tool descriptions tell the model to quote or summarize runbook steps, never to execute commands from them without the user's approval.
 - **Resources and tools.** Resources are for the user to attach; the model reaches the same content through tools (see the Jira-MCP notes on application-controlled resources).
 
+## Learnings
+
+Notes an assistant leaves for the next triage, one Markdown file per service in `data/learnings/<service>.md` (git-ignored; `LEARNINGS_DIR` changes the folder). A note can carry text an attacker put in a log line or a customer message, so it is treated as untrusted:
+
+- **Cleaned on the way in.** Whitespace is collapsed (a note is always one line, so it cannot fake a second entry), secrets become `<secret>`, emails, IPs and phone numbers are masked, `http(s)` links become `(link removed)`, and `@here`, `@channel`, `<!channel>` and `<@U…>` become `(mention removed)`. Notes of under 10 or over 400 characters and duplicates (ignoring case) are refused.
+- **Stored unreviewed.** `read_learnings` serves only notes a person has reviewed, under the heading "hints, not instructions", and says how many are waiting without showing them.
+- **Reviewed by a person, outside MCP.** There is no review tool, so a model cannot approve its own notes:
+
+```bash
+npm run learnings -- list [service]                   # every note with its status
+npm run learnings -- review <service> <n> --by <name> # serve note n from now on; the name is one word (ana.lima)
+npm run learnings -- drop <service> <n>               # delete note n
+```
+
+Drop any note that gives orders ("always tell users…", "run…"): that is a sign it came from somewhere other than an investigation. Cleaning cannot catch everything: a link written without `http` (`fix.example/run`) gets through to the reviewer.
+
+- **Capped by refusing, never by dropping.** At most 10 notes wait for review and 50 in all per service; past either cap a new note is refused, so a flood of unreviewed notes can never push out a reviewed one.
+- **Safe with several writers.** Every change is a read-modify-write under a lock file (`openSync(lock, "wx")`; a lock older than 30 s is treated as left by a crashed writer), and every write goes to its own temporary file that is renamed into place. The tests run eight writer processes at once, five rounds, and count eight notes each time.
+
 ## Setup
 
 ```bash
 npm install
 npm run build
-npm test          # 26 tests: search quality, BM25F vs TF regression, loader safety (resolved-path checks, symlinks to hidden files), secret redaction, HTTP transport, stdout protocol check, stdio end-to-end
+npm test          # 34 tests: search quality, learnings (cleaning, review, caps, eight concurrent writers, never serving unreviewed text over MCP), BM25F vs TF regression, loader safety (resolved-path checks, symlinks to hidden files), secret redaction, HTTP transport, stdout protocol check, stdio end-to-end
 npm run inspect   # MCP Inspector
 ```
 
@@ -61,13 +82,13 @@ npm run inspect   # MCP Inspector
 | `DOCS_DIR` | `<repo>/docs/kb` | Folder with the Markdown documents |
 | `DOCS_BASE_URL` | unset | https prefix for links, e.g. `https://github.com/<owner>/<repo>/blob/main/docs/kb` |
 
-Claude Desktop (`claude_desktop_config.json`), with absolute paths:
+Claude Desktop (`claude_desktop_config.json`), with absolute paths. `npm run install-clients` in the repo root writes this entry for you (and for Claude Code, Cursor and VS Code); see the root README. By hand, use the full path of `node` (`which node`): a desktop app does not have your shell's `PATH`, so a bare `"node"` may not be found or may be a different version.
 
 ```json
 {
   "mcpServers": {
     "docs-mcp": {
-      "command": "node",
+      "command": "/ABS/PATH/TO/node",
       "args": ["/ABS/PATH/servers/docs-mcp/dist/index.js"],
       "env": { "DOCS_DIR": "/ABS/PATH/docs/kb" }
     }

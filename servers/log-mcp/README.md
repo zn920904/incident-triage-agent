@@ -46,13 +46,13 @@ npm run inspect   # MCP Inspector
 | `TENANTS_FILE` | `<repo>/data/tenants.json` | Known tenants |
 | `LOG_AUDIT_FILE` | `<repo>/data/generated/log-access-audit.jsonl` | Query audit log |
 
-Claude Desktop (`claude_desktop_config.json`), with absolute paths:
+Claude Desktop (`claude_desktop_config.json`), with absolute paths. `npm run install-clients` in the repo root writes this entry for you (and for Claude Code, Cursor and VS Code); see the root README. By hand, use the full path of `node` (`which node`): a desktop app does not have your shell's `PATH`, so a bare `"node"` may not be found or may be a different version.
 
 ```json
 {
   "mcpServers": {
     "log-mcp": {
-      "command": "node",
+      "command": "/ABS/PATH/TO/node",
       "args": ["/ABS/PATH/servers/log-mcp/dist/index.js"]
     }
   }

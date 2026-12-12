@@ -5,6 +5,7 @@
   "scripts": {
     "build": "tsc",
     "start": "node dist/index.js",
+    "learnings": "node dist/learnings/cli.js",
     "inspect": "npx @modelcontextprotocol/inspector node dist/index.js",
     "test": "tsc && MCP_LOG_FILE=off node --test",
     "start:http": "node dist/http.js",

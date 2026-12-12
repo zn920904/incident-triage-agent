@@ -5,7 +5,9 @@
   "type": "module",
   "scripts": {
     "sync-shared": "node scripts/sync-shared.mjs",
-    "check-shared": "node scripts/sync-shared.mjs --check"
+    "check-shared": "node scripts/sync-shared.mjs --check",
+    "install-clients": "node scripts/install.mjs",
+    "test": "node --test scripts/install.test.mjs"
   },
   "engines": {
     "node": ">=22"

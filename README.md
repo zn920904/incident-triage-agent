@@ -52,13 +52,13 @@ The [triage orchestrator](orchestrator/README.md) runs these steps as a script a
 
 ## MCP servers
 
-Target: **21 tools, 7 resources** (19 tools built; the two marked "with ELK" come with Elasticsearch).
+Target: **23 tools, 7 resources** (21 tools built; the two marked "with ELK" come with Elasticsearch).
 
 | Server | Tools | Resources |
 |---|---|---|
 | **Log-MCP** (phase 1 ✅) | `search_logs`, `get_error_summary`, `get_tenant_risk`, `list_deploys` ✅; `correlate_request`, `classify_failure` (with ELK) | `logs://tenants/{tenantId}/recent-errors`, `logs://sources` |
 | **Jira-MCP** ✅ | `search_issues`, `get_issue`, `get_sla_targets`, `get_queue_health`, `create_bug`, `add_comment` | `jira://issues/{key}`, `jira://sla-policy` |
-| **Docs-MCP** ✅ | `search_docs`, `get_doc`, `list_docs`, `suggest_related_docs` | `docs://index`, `docs://{slug}` |
+| **Docs-MCP** ✅ | `search_docs`, `get_doc`, `list_docs`, `suggest_related_docs`, `read_learnings`, `write_learnings` | `docs://index`, `docs://{slug}` |
 | **Email-MCP** ✅ | `list_contacts`, `list_templates`, `draft_email`, `send_email`, `discard_draft` | `email://templates` |
 
 ### Key design points
@@ -67,6 +67,7 @@ Target: **21 tools, 7 resources** (19 tools built; the two marked "with ELK" com
 - **Tenant isolation**: every log query must include a `tenant_id`, and adapters enforce the filter, so one tenant's logs never leak into another's results.
 - **PII masking**: emails, IPs, bearer tokens and API keys are scrubbed from log lines before they reach the model.
 - **SLA-based triage**: bug priority comes from tenant tier × impact (see `jira://sla-policy`).
+- **Reviewed learnings**: an assistant can leave a short note per service for the next triage, but notes are cleaned (no links, mentions, secrets or personal data), stored unreviewed, and shown to a model only after a named person reviews them with a CLI. A note can carry text an attacker put in a log line, so the model cannot approve its own notes.
 - **Confirm-before-write Jira**: `create_bug` and `add_comment` first return a preview and write nothing; the write needs the person's yes through the client (MCP elicitation) or a confirm token bound by HMAC to the exact arguments, valid 5 minutes, per server process.
 - **Runbook search with BM25F**: field-weighted ranking with IDF over runbooks, postmortems and FAQs; error codes such as `ERR-429` are indexed as whole tokens.
 - **Human-in-the-loop email**: draft → confirm → send, template-only, with typed variables, a per-tenant recipient allowlist, a PII guard on every value, and rate limiting to prevent unintended replies or escalations.
@@ -130,9 +131,10 @@ incident-triage-agent/
 ├── data/
 │   ├── tenants.json
 │   ├── contacts.json            # allowed email recipients per tenant (synthetic)
-│   └── generated/               # synthetic logs + audit log (git-ignored)
+│   ├── generated/               # synthetic logs + audit log (git-ignored)
+│   └── learnings/               # per-service notes, reviewed before a model sees them (git-ignored)
 ├── shared/                      # http-transport.ts: one source, copied into each server by scripts/sync-shared.mjs
-├── scripts/                     # sync-shared; planned: seed-elk, seed-jira
+├── scripts/                     # sync-shared, install.mjs (MCP client installer) + its tests, lab-home.sh; planned: seed-elk, seed-jira
 ├── eval/
 │   └── incidents/               # benchmark scenarios + expected results
 ├── docker-compose.yml           # Elasticsearch (+ Kibana)
@@ -169,6 +171,26 @@ TypeScript · Node.js · `@modelcontextprotocol/sdk` · Zod · Express · Elasti
 ## Setup
 
 Each server has its own README with setup steps: [Log-MCP](servers/log-mcp/README.md), [Jira-MCP](servers/jira-mcp/README.md), [Docs-MCP](servers/docs-mcp/README.md), [Email-MCP](servers/email-mcp/README.md). Secrets go in `.env`, which is never committed. Use `.env.example` as a template.
+
+### Installing into MCP clients
+
+`npm run install-clients` (in the repo root, after building the servers) adds the four servers to Claude Desktop, Claude Code (`.mcp.json`), Cursor (`~/.cursor/mcp.json`) and VS Code (`.vscode/mcp.json`, key `servers`).
+
+```bash
+H=/tmp/h P=/tmp/p bash scripts/lab-home.sh                               # a throwaway home and project to practise on
+node scripts/install.mjs --home /tmp/h --project /tmp/p                  # dry run: what would change, per client
+node scripts/install.mjs --home /tmp/h --project /tmp/p --write --check  # write, then start every entry as written
+node scripts/install.mjs --client claude-desktop                         # your real config: read the dry run first
+```
+
+- **Dry run by default.** `--write` changes files; `--client` limits the run to one client; `--uninstall` removes the four entries.
+- **Only its own entries.** Every other server and top-level setting is kept. An entry that differs is an `update`: the command and arguments are replaced, the entry's own `env` (settings you added, such as `DOCS_BASE_URL`) is kept, and the dry run prints the old and the new entry. Installing twice says `same`.
+- **Never over a file it cannot parse.** A file that is not valid JSON, not an object, or has the wrong type under the key is refused with the parser's message, nothing is written, and the exit code is 1.
+- **Backup, then an atomic write.** The old file is copied to `<file>.bak-<time>` (an older backup is never replaced), and the new one is written to a temporary file and renamed into place.
+- **Absolute paths, no secrets.** `command` is the Node that ran the installer and `args` the server's absolute path: a desktop app does not have your shell's `PATH`. Jira-MCP's entry holds only the path to `servers/jira-mcp/.env`, never the token.
+- **`--check`** reads each file back and starts every entry exactly as written, with a client's minimal environment, then lists its tools. It cannot prove the client reads that file, or that a bare `node` would be found by a desktop app (the check inherits your `PATH`); that is why the entries use absolute paths.
+
+File locations and keys change between client versions; check each client's documentation before `--write`. `.mcp.json` and `.vscode/mcp.json` hold machine-specific paths, so they are git-ignored here.
 
 ### Running over HTTP
 

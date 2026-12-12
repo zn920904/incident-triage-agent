@@ -193,8 +193,8 @@ test("MCP server: tools, resources and errors over stdio", async () => {
   await client.connect(new StdioClientTransport({ command: process.execPath, args: [resolve(import.meta.dirname, "..", "dist", "index.js")], env: { ...process.env, DOCS_DIR: KB }, stderr: "ignore" }));
   try {
     const tools = (await client.listTools()).tools;
-    assert.deepEqual(tools.map((t) => t.name).sort(), ["get_doc", "list_docs", "search_docs", "suggest_related_docs"]);
-    assert.ok(tools.every((t) => t.annotations?.readOnlyHint === true));
+    assert.deepEqual(tools.map((t) => t.name).sort(), ["get_doc", "list_docs", "read_learnings", "search_docs", "suggest_related_docs", "write_learnings"]);
+    assert.deepEqual(tools.filter((t) => t.annotations?.readOnlyHint !== true).map((t) => t.name), ["write_learnings"]); // the only tool that writes (a local notes file)
 
     const search = JSON.parse((await client.callTool({ name: "search_docs", arguments: { query: "webhook 502" } })).content[0].text);
     assert.equal(search.results[0].slug, "webhook-502-bad-gateway");
