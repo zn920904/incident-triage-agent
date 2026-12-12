@@ -1,5 +1,5 @@
-// Log source abstraction. Phase 1 ships a JSONL adapter; an Elasticsearch adapter (and an OCI Logging
-// mock) will implement the same interface later, so tools do not change when the backend does.
+// Log source abstraction. The JSONL and Elasticsearch adapters implement the same interface, so tools do not
+// change when the backend does.
 
 export const LEVELS = ["debug", "info", "warn", "error"] as const;
 export type Level = (typeof LEVELS)[number];
@@ -46,6 +46,19 @@ export class TenantRequiredError extends Error {
   constructor() {
     super("Every log query must be scoped to exactly one tenant_id.");
   }
+}
+
+// The source cannot be reached or refused the request (down, bad credentials, missing index).
+// The message is shown to the model, so it names the fix and never includes a credential.
+export class LogSourceUnavailableError extends Error {}
+
+// Shape check applied to every record an adapter reads, whatever the backend
+export function isLogRecord(v: unknown): v is LogRecord {
+  const r = v as LogRecord;
+  return !!r && typeof r.timestamp === "string" && !Number.isNaN(Date.parse(r.timestamp))
+    && typeof r.tenant_id === "string" && TENANT_ID.test(r.tenant_id)
+    && typeof r.service === "string" && typeof r.message === "string"
+    && (LEVELS as readonly string[]).includes(r.level);
 }
 
 export const levelRank = (l: Level) => LEVELS.indexOf(l);

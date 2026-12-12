@@ -29,14 +29,16 @@ import { fileURLToPath } from "node:url";
 
 export const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const SERVERS = ["log-mcp", "docs-mcp", "jira-mcp", "email-mcp"];
+export const ENV_FILE_SERVERS = ["log-mcp", "jira-mcp"];
 export const CLIENTS = ["claude-desktop", "claude-code", "cursor", "vscode"];
 
 /** The entry for each server: absolute paths, no secrets. */
 export function entries(repo = REPO, node = process.execPath) {
   return Object.fromEntries(SERVERS.map((s) => {
     const index = join(repo, "servers", s, "dist", "index.js");
-    // jira-mcp loads its credentials from its own .env; the config file holds only the path to it
-    const args = s === "jira-mcp" ? [`--env-file-if-exists=${join(repo, "servers", "jira-mcp", ".env")}`, index] : [index];
+    // log-mcp (Elasticsearch reader) and jira-mcp load credentials from their own .env; the config file
+    // holds only the path to it, and the file may be absent (both servers then run on local data)
+    const args = ENV_FILE_SERVERS.includes(s) ? [`--env-file-if-exists=${join(repo, "servers", s, ".env")}`, index] : [index];
     return [s, { command: node, args }];
   }));
 }
@@ -163,7 +165,7 @@ export async function main(argv = process.argv.slice(2), log = console.log) {
   const what = o.uninstall ? "remove" : "install";
   log(`${o.write ? "installing" : "dry run (add --write to change files)"}: ${what} ${SERVERS.join(", ")}`);
   log(`  node: ${process.execPath}`);
-  log(`  servers: ${REPO}/servers/<name>/dist/index.js${o.uninstall ? "" : "; jira-mcp reads servers/jira-mcp/.env"}`);
+  log(`  servers: ${REPO}/servers/<name>/dist/index.js${o.uninstall ? "" : `; ${ENV_FILE_SERVERS.join(" and ")} read their own servers/<name>/.env`}`);
   for (const t of list) {
     const current = existsSync(t.file) ? readFileSync(t.file, "utf8") : null;
     const p = plan(current, t, o.uninstall);

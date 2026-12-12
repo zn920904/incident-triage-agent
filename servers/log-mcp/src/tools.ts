@@ -5,7 +5,7 @@ import { z } from "zod";
 import { logger, runtime as defaultRuntime } from "./runtime.js";
 import type { ToolRuntime } from "./shared/observability.js";
 import { LogService, UnknownTenantError, resolveWindow } from "./logs.js";
-import { LEVELS, TENANT_ID, TenantRequiredError } from "./sources/types.js";
+import { LEVELS, LogSourceUnavailableError, TENANT_ID, TenantRequiredError } from "./sources/types.js";
 import { DeployHistory } from "./deploys.js";
 
 const ok = (data: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] });
@@ -15,7 +15,7 @@ async function guarded<T>(fn: () => Promise<T>) {
   try {
     return ok(await fn());
   } catch (err) {
-    if (err instanceof UnknownTenantError || err instanceof TenantRequiredError) return fail(err.message);
+    if (err instanceof UnknownTenantError || err instanceof TenantRequiredError || err instanceof LogSourceUnavailableError) return fail(err.message);
     logger.error("unexpected_error", { error: (err as Error).message, stack: (err as Error).stack });
     return fail("Unexpected error while reading logs. See the server log for details.");
   }

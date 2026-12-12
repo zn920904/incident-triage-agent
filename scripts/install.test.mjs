@@ -20,7 +20,8 @@ test("entries use absolute paths and carry no secrets", () => {
     assert.ok(v.args.every((a) => isAbsolute(a.replace(/^--env-file-if-exists=/, ""))), name);
     assert.equal(v.env, undefined, name); // nothing secret in a file that gets copied and pasted around
   }
-  assert.equal(e["jira-mcp"].args[0], `--env-file-if-exists=${join(REPO, "servers", "jira-mcp", ".env")}`);
+  for (const s of ["log-mcp", "jira-mcp"]) assert.equal(e[s].args[0], `--env-file-if-exists=${join(REPO, "servers", s, ".env")}`);
+  assert.deepEqual(e["docs-mcp"].args, [join(REPO, "servers", "docs-mcp", "dist", "index.js")]);
 });
 
 test("each client has its own file and key; Claude Code and VS Code entries say stdio", () => {

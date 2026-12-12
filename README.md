@@ -56,7 +56,7 @@ Target: **23 tools, 7 resources** (21 tools built; the two marked "with ELK" com
 
 | Server | Tools | Resources |
 |---|---|---|
-| **Log-MCP** (phase 1 ✅) | `search_logs`, `get_error_summary`, `get_tenant_risk`, `list_deploys` ✅; `correlate_request`, `classify_failure` (with ELK) | `logs://tenants/{tenantId}/recent-errors`, `logs://sources` |
+| **Log-MCP** (JSONL or Elasticsearch ✅) | `search_logs`, `get_error_summary`, `get_tenant_risk`, `list_deploys` ✅; `correlate_request`, `classify_failure` (with ELK) | `logs://tenants/{tenantId}/recent-errors`, `logs://sources` |
 | **Jira-MCP** ✅ | `search_issues`, `get_issue`, `get_sla_targets`, `get_queue_health`, `create_bug`, `add_comment` | `jira://issues/{key}`, `jira://sla-policy` |
 | **Docs-MCP** ✅ | `search_docs`, `get_doc`, `list_docs`, `suggest_related_docs`, `read_learnings`, `write_learnings` | `docs://index`, `docs://{slug}` |
 | **Email-MCP** ✅ | `list_contacts`, `list_templates`, `draft_email`, `send_email`, `discard_draft` | `email://templates` |
@@ -79,8 +79,8 @@ Target: **23 tools, 7 resources** (21 tools built; the two marked "with ELK" com
 
 | Source | Real or simulated | Notes |
 |---|---|---|
-| Application logs (phase 1) | **Synthetic JSONL** (`data/generated/`, `npm run generate`) | ~7,000 records over 7 days for 4 tenants, mirroring INC-4..9, with fake PII to exercise masking |
-| Elasticsearch | **Real** (local Docker, planned) | Same synthetic logs, behind the same `LogSource` interface |
+| Application logs | **Synthetic JSONL** (`data/generated/`, `npm run generate`) | ~7,000 records over 7 days for 4 tenants, mirroring INC-4..9, with fake PII to exercise masking |
+| Elasticsearch | **Real** (local Docker, `docker-compose.yml`) | The same synthetic logs, loaded by `npm run seed-elk`; `LOG_SOURCE=elk` switches Log-MCP to it behind the same `LogSource` interface |
 | OCI Logging | **Mock adapter** | Implements the same interface; parses LQL-style queries over local data |
 | Jira | **Real** (Jira Cloud free plan) | Bugs are created through the REST API |
 | Runbooks, postmortems, FAQs | Written for this project (`docs/kb/`) | 15 docs: 502, 503/504, TLS handshake, cert expiry, webhook signature and delays, payments 500, search reindex, login, CSV export, rate limiting, SLA |
@@ -114,7 +114,7 @@ incident-triage-agent/
 │   │       ├── index.ts
 │   │       ├── tools/
 │   │       ├── resources/
-│   │       ├── adapters/        # elk.ts, oci-lql-mock.ts
+│   │       ├── sources/         # jsonl.ts, elk.ts; planned: oci-lql-mock.ts
 │   │       └── pii.ts           # masking rules
 │   ├── jira-mcp/
 │   ├── docs-mcp/
@@ -134,11 +134,11 @@ incident-triage-agent/
 │   ├── generated/               # synthetic logs + audit log (git-ignored)
 │   └── learnings/               # per-service notes, reviewed before a model sees them (git-ignored)
 ├── shared/                      # http-transport.ts: one source, copied into each server by scripts/sync-shared.mjs
-├── scripts/                     # sync-shared, install.mjs (MCP client installer) + its tests, lab-home.sh; planned: seed-elk, seed-jira
+├── scripts/                     # sync-shared, install.mjs (MCP client installer), seed-elk.mjs, their tests, lab-home.sh; planned: seed-jira
 ├── eval/
 │   └── incidents/               # benchmark scenarios + expected results
-├── docker-compose.yml           # Elasticsearch (+ Kibana)
-├── .env.example
+├── docker-compose.yml           # Elasticsearch, bound to 127.0.0.1
+├── .env.example                 # ELASTIC_PASSWORD for Docker Compose and the seed script only
 └── README.md
 ```
 
@@ -157,7 +157,8 @@ TypeScript · Node.js · `@modelcontextprotocol/sdk` · Zod · Express · Elasti
 | Jira-MCP: search, create, comment, SLA priority | ✅ |
 | Docs-MCP: BM25F runbook search | ✅ |
 | Log-MCP: PII masking, tenant isolation | ✅ |
-| Log-MCP: ELK + OCI mock routing, correlation | ⬜ |
+| Log-MCP: Elasticsearch source (read-only user, strict mapping) | ✅ |
+| Log-MCP: OCI mock routing, correlation | ⬜ |
 | Email-MCP: typed templates, human approval, send limits | ✅ |
 | Triage workflow across all servers | ✅ |
 | Streamable HTTP + API-key auth | ✅ |
@@ -171,6 +172,24 @@ TypeScript · Node.js · `@modelcontextprotocol/sdk` · Zod · Express · Elasti
 ## Setup
 
 Each server has its own README with setup steps: [Log-MCP](servers/log-mcp/README.md), [Jira-MCP](servers/jira-mcp/README.md), [Docs-MCP](servers/docs-mcp/README.md), [Email-MCP](servers/email-mcp/README.md). Secrets go in `.env`, which is never committed. Use `.env.example` as a template.
+
+### Elasticsearch (optional)
+
+Log-MCP reads the generated JSONL file by default. To read the same logs from a local Elasticsearch:
+
+```bash
+cp .env.example .env                                  # set ELASTIC_PASSWORD (the superuser; Compose and the seed script only)
+cp servers/log-mcp/.env.example servers/log-mcp/.env  # set ES_PASSWORD (the read-only user log-mcp connects as)
+docker compose up -d                                  # Elasticsearch 8 on 127.0.0.1:9200, security on
+docker compose ps                                     # wait for "healthy"
+npm run seed-elk                                      # load data/generated/app-logs.jsonl and create the read-only user
+(cd servers/log-mcp && npm run test:live)             # compare Elasticsearch with the file, and check the user's limits
+```
+
+- **Two passwords, two files.** The superuser password stays in the root `.env`; Log-MCP's `.env` holds only the reader's. The seed script refuses the same password for both, or `elastic` as Log-MCP's user.
+- **Read-only user.** `triage_reader` has `read` on the log index and nothing else: it cannot write, delete, read cluster settings or manage users. The seed script checks this after creating it, and `test:live` checks it again.
+- **Strict mapping.** A field the mapping does not list is rejected, and one rejected document stops the load. PII fields (`userEmail`, `clientIp`) have no index and no doc values: they are returned for masking but cannot be searched, even by a query sent straight to Elasticsearch.
+- **Same results as the file.** The tests run the adapter's queries against an in-memory stand-in and compare every result with the JSONL adapter's; `test:live` repeats that against the real cluster.
 
 ### Installing into MCP clients
 
@@ -187,7 +206,7 @@ node scripts/install.mjs --client claude-desktop                         # your 
 - **Only its own entries.** Every other server and top-level setting is kept. An entry that differs is an `update`: the command and arguments are replaced, the entry's own `env` (settings you added, such as `DOCS_BASE_URL`) is kept, and the dry run prints the old and the new entry. Installing twice says `same`.
 - **Never over a file it cannot parse.** A file that is not valid JSON, not an object, or has the wrong type under the key is refused with the parser's message, nothing is written, and the exit code is 1.
 - **Backup, then an atomic write.** The old file is copied to `<file>.bak-<time>` (an older backup is never replaced), and the new one is written to a temporary file and renamed into place.
-- **Absolute paths, no secrets.** `command` is the Node that ran the installer and `args` the server's absolute path: a desktop app does not have your shell's `PATH`. Jira-MCP's entry holds only the path to `servers/jira-mcp/.env`, never the token.
+- **Absolute paths, no secrets.** `command` is the Node that ran the installer and `args` the server's absolute path: a desktop app does not have your shell's `PATH`. Log-MCP's and Jira-MCP's entries hold only the path to their own `.env`, never a password or token.
 - **`--check`** reads each file back and starts every entry exactly as written, with a client's minimal environment, then lists its tools. It cannot prove the client reads that file, or that a bare `node` would be found by a desktop app (the check inherits your `PATH`); that is why the entries use absolute paths.
 
 File locations and keys change between client versions; check each client's documentation before `--write`. `.mcp.json` and `.vscode/mcp.json` hold machine-specific paths, so they are git-ignored here.

@@ -7,7 +7,8 @@
     "sync-shared": "node scripts/sync-shared.mjs",
     "check-shared": "node scripts/sync-shared.mjs --check",
     "install-clients": "node scripts/install.mjs",
-    "test": "node --test scripts/install.test.mjs"
+    "test": "node --test scripts/install.test.mjs scripts/seed-elk.test.mjs",
+    "seed-elk": "node --env-file=.env --env-file=servers/log-mcp/.env scripts/seed-elk.mjs"
   },
   "engines": {
     "node": ">=22"

@@ -2,19 +2,11 @@ import { basename } from "node:path";
 // JSONL log source: one JSON log record per line, loaded once at startup.
 // Tenant isolation is enforced here, inside the adapter, so no caller can read across tenants.
 import { readFileSync } from "node:fs";
-import { LEVELS, TENANT_ID, TenantRequiredError, levelRank, type LogQuery, type LogRecord, type LogSource } from "./types.js";
+import { TENANT_ID, TenantRequiredError, isLogRecord, levelRank, type LogQuery, type LogRecord, type LogSource } from "./types.js";
 
 import { logger } from "../runtime.js";
 
 const warn = (msg: string) => logger.warn("log_source_warning", { detail: msg });
-
-function isRecord(v: unknown): v is LogRecord {
-  const r = v as LogRecord;
-  return !!r && typeof r.timestamp === "string" && !Number.isNaN(Date.parse(r.timestamp))
-    && typeof r.tenant_id === "string" && TENANT_ID.test(r.tenant_id)
-    && typeof r.service === "string" && typeof r.message === "string"
-    && (LEVELS as readonly string[]).includes(r.level);
-}
 
 export class JsonlLogSource implements LogSource {
   readonly name = "jsonl";
@@ -29,7 +21,7 @@ export class JsonlLogSource implements LogSource {
       if (!line.trim()) continue;
       let rec: unknown;
       try { rec = JSON.parse(line); } catch { skipped++; continue; }
-      if (!isRecord(rec)) { skipped++; continue; }
+      if (!isLogRecord(rec)) { skipped++; continue; }
       const list = this.byTenant.get(rec.tenant_id) ?? [];
       list.push(rec);
       this.byTenant.set(rec.tenant_id, list);

@@ -128,6 +128,36 @@ Two conclusions. An engineer's request outweighed the instruction not to save su
 | Drop an existing entry's own `env` on update | "a changed entry is an update that keeps the person's env …" fails |
 | A bare `"node"` as the command | `--check` **still passes** all four servers (it inherits this shell's `PATH`), which is why a test checks that every written entry uses an absolute path; that test fails |
 
+## Elasticsearch: a second place the logs live
+
+With `LOG_SOURCE=elk`, Log-MCP reads the logs from a local Elasticsearch instead of the JSONL file. That adds a network service, credentials and an index that holds raw PII, so it got the same treatment as the other inputs.
+
+| Rule | Where |
+|---|---|
+| Log-MCP connects as `triage_reader`: `read` on the log index only. The superuser password is in the root `.env`, which no MCP server loads | `scripts/seed-elk.mjs`, `servers/log-mcp/.env` |
+| Every query starts with a `tenant_id` filter the adapter builds; every hit is checked for the tenant again | `servers/log-mcp/src/sources/elk.ts` |
+| More than 10,000 matches is refused, not cut | same |
+| Strict mapping; one rejected document stops the load | `scripts/seed-elk.mjs` |
+| `userEmail` and `clientIp`: no index and no doc values | same |
+| Credentials never in `ES_URL` (refused), in the source description, in error messages or in a client config | `servers/log-mcp/src/config.ts`, installer |
+| Port bound to `127.0.0.1`; security on | `docker-compose.yml` |
+
+Each rule was removed once to see which test notices:
+
+| Rule removed | Result |
+|---|---|
+| The second tenant check on hits | "a hit for another tenant is dropped …" fails |
+| The `tenant_id` filter in the query | Only "every query is scoped by a tenant filter …" fails. The results stay correct, because the second check drops the other tenants' hits: each layer holds on its own, which is the point of having two |
+| Refusing more than 10,000 matches | "more matches than one response can hold are refused …" fails |
+| Read-only role (role also gets `write`) | the seed script's own check "reader cannot write" fails, and so does its test |
+| PII fields not indexed | the mapping test fails |
+| Strict mapping | 2 tests fail, including "a record with a field the mapping does not know stops the load" |
+| Recreating the index (load appends instead) | the seed test fails: seeding twice would double every count |
+
+Found while writing the live test: `index: false` alone does not stop a search on a keyword field. Since Elasticsearch 8.1, a field with doc values can still be queried (more slowly). The mapping now also sets `doc_values: false`, and `npm run test:live` sends a `term` query on `userEmail` straight to Elasticsearch and expects HTTP 400.
+
+Not covered: HTTP without TLS (acceptable only because the port is bound to `127.0.0.1`), and the stand-in used by `npm test` is not Elasticsearch. `npm run test:live` checks the real cluster: the same records and summaries as the file for every tenant, the reader's limits, and the PII search.
+
 ## Bounded reads
 
 Every read has a size limit set in the schema, so one call cannot return an unbounded amount of text:
@@ -140,4 +170,4 @@ Every read has a size limit set in the schema, so one call cannot return an unbo
 
 ## Test counts after this review
 
-Log-MCP 36, Docs-MCP 34, Jira-MCP 38, Email-MCP 27, orchestrator 6, installer 10: 151 in total.
+Log-MCP 44, Docs-MCP 34, Jira-MCP 38, Email-MCP 27, orchestrator 6, repo scripts 15 (installer 10, seed 5): 164 in total. `npm run test:live` in Log-MCP adds 5 checks against a running Elasticsearch.
