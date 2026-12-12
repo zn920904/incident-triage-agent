@@ -1,5 +1,5 @@
 {
-  "note": "Scores of the first run, before any rule was changed (main set: commit 6b4a088; holdout: commit f387f4c). Saved once from that run's results.json; npm run eval never changes it.",
+  "note": "Scores of the first run, before any rule was changed (main set: commit fa8cf29; holdout: commit fde96d9). Saved once from that run's results.json; npm run eval never changes it.",
   "summary": {
     "incidents": {
       "incidents": 20,
