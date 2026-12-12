@@ -1,0 +1,56 @@
+{
+  "id": "r01-stray-errors-platform-host",
+  "group": "regression: noise",
+  "title": "One tenant's API calls fail through an internal host; another tenant has two stray failures through the same host",
+  "report": {
+    "tenant": "tenant-c",
+    "service": "public-api",
+    "sinceMinutes": 1440
+  },
+  "failures": [
+    {
+      "service": "public-api",
+      "tenants": [
+        "tenant-c"
+      ],
+      "count": 20,
+      "startHoursAgo": 5,
+      "endHoursAgo": 0.3,
+      "level": "error",
+      "status": 503,
+      "errorCode": "503",
+      "method": "GET",
+      "route": "/v1/projects",
+      "latencyMs": 30,
+      "upstream": "search.internal",
+      "message": "upstream search.internal unavailable: no healthy hosts"
+    },
+    {
+      "service": "public-api",
+      "tenants": [
+        "tenant-a"
+      ],
+      "count": 2,
+      "startHoursAgo": 4,
+      "endHoursAgo": 3,
+      "level": "error",
+      "status": 503,
+      "errorCode": "503",
+      "method": "GET",
+      "route": "/v1/projects",
+      "latencyMs": 30,
+      "upstream": "search.internal",
+      "message": "upstream search.internal unavailable: no healthy hosts"
+    }
+  ],
+  "expected": {
+    "scope": "single-tenant",
+    "category": "upstream_unreachable",
+    "side": "unknown",
+    "deployLead": null,
+    "runbook": "gateway-503-504-timeouts",
+    "impact": "degraded",
+    "priority": "Low"
+  },
+  "why": "20 failures for tenant-c against two for tenant-a, both through the same internal host, so the separate-endpoints rule cannot decide it: only the noise threshold (at least 3, and a tenth of the reporting tenant's count) keeps it single-tenant. Internal host and no deploy: no side to name. About 20 of 89 public-api records fail: degraded; starter tier: Low."
+}

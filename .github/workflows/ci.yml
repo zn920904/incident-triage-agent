@@ -1,0 +1,51 @@
+# Runs on every push to main and every pull request: builds the four servers from their lock files, checks that the
+# shared files are in sync, runs every test suite, and runs the benchmark with its regression gate (eval/gate.json).
+# No secrets: Jira runs in mock mode, logs come from the generated file, and nothing needs Docker.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: "**/package-lock.json"
+
+      - name: Shared files in sync
+        run: npm run check-shared
+
+      - name: Install, build and generate sample logs
+        run: node scripts/setup.mjs --ci
+
+      - name: Tests
+        run: npm run test:all
+
+      - name: Benchmark and regression gate
+        run: npm run eval -- --check
+
+      - name: Keep the benchmark results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-results
+          path: |
+            eval/RESULTS.md
+            eval/results.json
+          if-no-files-found: ignore

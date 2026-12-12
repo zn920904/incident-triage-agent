@@ -1,5 +1,7 @@
 # Incident Triage Agent
 
+[![CI](https://github.com/zn920904/incident-triage-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/zn920904/incident-triage-agent/actions/workflows/ci.yml)
+
 An AI-powered B2B technical support and incident triage agent built on the **Model Context Protocol (MCP)**. Claude uses four MCP servers to investigate API and webhook failures, such as webhook `502 Bad Gateway`, gateway timeouts and payment-provider timeouts. The agent:
 
 - searches logs in Elasticsearch or an OCI Logging mock, and follows one request across services
@@ -49,7 +51,7 @@ Done in 13 tool calls. Jira key: INC-7. Nothing was sent.
 | `npm run demo:oci` | The same triage reading the OCI Logging mock; each log result shows the LQL that ran |
 | `npm run demo:elk` | The same triage reading Elasticsearch; needs Docker and the one-time setup in [Elasticsearch (optional)](#elasticsearch-optional) |
 | `npm run test:all` | Every test suite: 193 tests, about 25 s |
-| `npm run eval` | The benchmark: 25 incidents (20 main, 5 holdout), scored against expected answers ([results](eval/RESULTS.md)) |
+| `npm run eval` | The benchmark: 26 incidents (20 main, 5 holdout, 1 regression), scored against expected answers ([results](eval/RESULTS.md)); add `-- --check` to fail on any regression, as CI does |
 | `npm run install-clients` | Add the four servers to Claude Desktop, Claude Code, Cursor and VS Code (dry run first; see [Installing into MCP clients](#installing-into-mcp-clients)) |
 
 Elasticsearch, real Jira Cloud and the Claude Desktop agent are optional: see [Setup](#setup).
@@ -140,6 +142,7 @@ All logs and tenants are synthetic. No real customer data is used. The simulated
 | Scripted triage | Single-tenant (webhooks 502): single-tenant, outage, runbook `webhook-502-bad-gateway`, Highest bug, draft to the on-call lead, 13 tool calls. Platform-wide (payments 500): all 4 tenants, degraded, comment on the existing bug, 12 tool calls. About 1 s each. The same verdict from the file, the OCI Logging mock and Elasticsearch | `npm run demo`, `npm run demo:platform`, `npm run demo:oci`, `npm run demo:elk` |
 | Claude Desktop | 7 scenarios with real Jira Cloud: two incidents, a question that is not an incident, an internal overview, a repeat complaint, learnings, and request tracing with classification | [DESKTOP_RESULTS.md](orchestrator/DESKTOP_RESULTS.md) |
 | Security | Each safeguard was removed once to show which test fails without it | [SECURITY_REVIEW.md](docs/SECURITY_REVIEW.md) |
+| CI | Every push and pull request: install from lock files, shared-file check, all 193 tests, and the benchmark with a regression gate; no secrets or Docker needed | [.github/workflows/ci.yml](.github/workflows/ci.yml) |
 
 ### Benchmark
 
@@ -158,7 +161,9 @@ The first run's misses led to five rule changes (noise thresholds and separate c
 | PII leaks (raw values) | 3 → 0 | 4 → 0 |
 | JSONL vs OCI mock | 20/20 identical | 5/5 |
 
-"Before" is [eval/baseline.json](eval/baseline.json), saved from the first run. The remaining miss is a known limit: the runbook search always returns its best match, so a disk warning with no fitting runbook gets the closest one. Every result and every change is in [eval/RESULTS.md](eval/RESULTS.md). Limits: the incidents are synthetic and were written by the author of the rules; the benchmark measures the rules, not Claude's judgement.
+"Before" is [eval/baseline.json](eval/baseline.json), saved from the first run. The remaining miss is a known limit: the runbook search always returns its best match, so a disk warning with no fitting runbook gets the closest one. Every result and every change is in [eval/RESULTS.md](eval/RESULTS.md).
+
+**Regression gate.** CI runs `npm run eval -- --check`, which fails if any score drops below its floor in [eval/gate.json](eval/gate.json) (each floor is the current score). Removing each fix in turn showed one gap: no incident needed the noise threshold on its own, because the stray errors in the noise traps also went to outside hosts. A regression incident ([eval/regression/](eval/regression/)) now covers it: two stray errors through the same internal host as the real failure. Limits: the incidents are synthetic and were written by the author of the rules; the benchmark measures the rules, not Claude's judgement.
 
 ---
 
@@ -193,7 +198,8 @@ incident-triage-agent/
 │   └── learnings/               # per-service notes, reviewed before a model sees them (git-ignored)
 ├── shared/                      # http-transport.ts, observability.ts, pii.ts (masking rules, Log-MCP and Email-MCP): one source, copied into the servers by scripts/sync-shared.mjs
 ├── scripts/                     # setup, test-all, install.mjs (MCP client installer), seed-elk.mjs, sync-shared, their tests, lab-home.sh
-├── eval/                        # benchmark: incidents/ and holdout/ (cases + expected answers), baseline.json, build-case.mjs, run.mjs, RESULTS.md
+├── eval/                        # benchmark: incidents/, holdout/, regression/ (cases + expected answers), baseline.json, gate.json, build-case.mjs, run.mjs, RESULTS.md
+├── .github/workflows/ci.yml     # CI: tests and the benchmark's regression gate on every push
 ├── docker-compose.yml           # Elasticsearch, bound to 127.0.0.1
 ├── .env.example                 # ELASTIC_PASSWORD for Docker Compose and the seed script only
 └── README.md
@@ -224,6 +230,7 @@ TypeScript · Node.js · `@modelcontextprotocol/sdk` · Zod · Express · Elasti
 | Desktop agent: Project instructions, queue and tenant overviews | ✅ |
 | Desktop scenario results | ✅ |
 | Benchmark + results | ✅ baseline, fixes, holdout |
+| CI with a benchmark regression gate | ✅ |
 
 ---
 
