@@ -12,6 +12,10 @@ An AI-powered B2B technical support and incident triage agent built on the **Mod
 
 All tenants, logs and contacts are synthetic; Jira is a real Jira Cloud project (or an in-memory mock for the demo).
 
+![52-second demo: single-tenant and platform-wide triage, then tests and the benchmark](https://github.com/user-attachments/assets/a3a3334c-ce57-4c29-b6ba-170df2b4f595)
+
+*52-second demo: a single-tenant webhook outage triaged as likely customer-side, a platform-wide payments incident that comments on the existing bug, then the test suite and the 40-incident benchmark. Bugs and replies are previewed first; nothing is sent.*
+
 ---
 
 ## Why
